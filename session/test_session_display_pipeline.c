@@ -20,6 +20,13 @@ typedef struct {
     gboolean published;
 } PipelineTrace;
 
+typedef struct {
+    GMainLoop *loop;
+    McSessionDisplayPipeline *pipeline;
+    gint *provider_destroyed;
+    gboolean timed_out;
+} ShutdownTrace;
+
 static GDBusConnection *connect_bus(const gchar *address, GError **error)
 {
     return g_dbus_connection_new_for_address_sync(address,
@@ -82,6 +89,32 @@ static gboolean timeout_loop(gpointer data)
     return G_SOURCE_CONTINUE;
 }
 
+static gboolean free_pipeline_during_query(gpointer data)
+{
+    ShutdownTrace *trace = data;
+    mc_session_display_pipeline_free(trace->pipeline);
+    trace->pipeline = NULL;
+    return G_SOURCE_CONTINUE;
+}
+
+static gboolean wait_for_provider_cleanup(gpointer data)
+{
+    ShutdownTrace *trace = data;
+    if (g_atomic_int_get(trace->provider_destroyed) > 0) {
+        g_main_loop_quit(trace->loop);
+        return G_SOURCE_CONTINUE;
+    }
+    return G_SOURCE_CONTINUE;
+}
+
+static gboolean shutdown_timeout(gpointer data)
+{
+    ShutdownTrace *trace = data;
+    trace->timed_out = TRUE;
+    g_main_loop_quit(trace->loop);
+    return G_SOURCE_CONTINUE;
+}
+
 static void test_stale_result_not_published_after_service_change(void)
 {
     GTestDBus *bus = g_test_dbus_new(G_TEST_DBUS_NONE);
@@ -137,10 +170,43 @@ static void test_stale_result_not_published_after_service_change(void)
     g_object_unref(bus);
 }
 
+static void test_shutdown_during_slow_query_drains_worker(void)
+{
+    Provider *provider = g_new0(Provider, 1);
+    provider->delay_ms = 200U;
+    gint provider_destroyed = 0;
+    provider->destroyed = &provider_destroyed;
+    GError *error = NULL;
+    McSessionDisplayPipeline *pipeline = mc_session_display_pipeline_new(
+        NULL, NULL, fake_query, provider, provider_free, NULL, NULL, NULL,
+        &error);
+    g_assert_no_error(error);
+    g_assert_nonnull(pipeline);
+    ShutdownTrace trace = {
+        .pipeline = pipeline,
+        .provider_destroyed = &provider_destroyed
+    };
+    trace.loop = g_main_loop_new(NULL, FALSE);
+    mc_session_display_pipeline_invalidate(pipeline);
+    guint free_id = g_timeout_add(125U, free_pipeline_during_query, &trace);
+    guint cleanup_id = g_timeout_add(1U, wait_for_provider_cleanup, &trace);
+    guint timeout_id = g_timeout_add(3000U, shutdown_timeout, &trace);
+    g_main_loop_run(trace.loop);
+    if (free_id) g_source_remove(free_id);
+    if (cleanup_id) g_source_remove(cleanup_id);
+    if (timeout_id) g_source_remove(timeout_id);
+    g_assert_null(trace.pipeline);
+    g_assert_false(trace.timed_out);
+    g_assert_cmpint(g_atomic_int_get(&provider_destroyed), ==, 1);
+    g_main_loop_unref(trace.loop);
+}
+
 int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
     g_test_add_func("/session-pipeline/stale-result-after-reconnect",
         test_stale_result_not_published_after_service_change);
+    g_test_add_func("/session-pipeline/shutdown-drains-worker",
+        test_shutdown_during_slow_query_drains_worker);
     return g_test_run();
 }
