@@ -1,5 +1,5 @@
-Warning: truncated output (original token count: 11735)
-Total output lines: 266
+Warning: truncated output (original token count: 12103)
+Total output lines: 271
 
 # maccontrold roadmap
 
@@ -149,15 +149,7 @@ Read-only C/GLib/GIO service foundation exists on `codex/read-only-service-found
 ## switcheroo-control launch metadata checkpoint (2026-12-13)
 
 - Added capability-gated read-only `switcheroo:N` graphics observations with provider name, GPU display name, default-GPU marker, launch environment pairs and provider-specific monotonic freshness. These remain separate from `drm:cardN`; the daemon does not infer physical identity from display names or issue GPU launch/power actions.
-- The daemon asynchronously checks `NameHasOwner` without activating switcheroo-control, then reads `Properties.GetAll` with explicit 250 ms and 750 ms timeouts. Parsing is bounded to 64 GPUs and 2 MiB, validates `…1735 tokens truncated…ower.pages.freedesktop.org/power-profiles-daemon/gdbus-org.freedesktop.UPower.PowerProfiles.html) and [Debian's generated reference](https://freedesktop-team.pages.debian.net/power-profiles-daemon/gdbus-org.freedesktop.UPower.PowerProfiles.html). Capability still means read-back availability only; it does not establish that a profile is safe or supported for direct control.
-- No host power-profile provider was called, no profile was selected, and no power policy changed.
-- Next: finish sanitizer/analyzer qualification, then investigate read-only standard CPU governor/energy-preference/RAPL observations and power-policy ownership conflicts.
-
-## CPU and RAPL readback checkpoint (2026-12-13)
-
-- Added GetCpuPowerStatus with fresh/stale/unavailable state and capability IDs cpu.frequency-policy-read, cpu.energy-preference-read, and cpu.rapl-read. Discovery reads standard cpufreq policy paths and falls back to the cpu0 path when the policy directory is absent.
-- Reports driver-reported frequency and policy min/max kHz, scaling driver/governor and available values, active/available energy preference, and RAPL package name plus presence of an accessible energy counter/range and consistent power-limit constraint metadata. No energy counter is periodically sampled; power-limit values are not exposed.
-- Directory scans are capped at 32 CPU policies and 32 RAPL entries, with 16 RAPL constraints inspected per entry, 4 KiB maximum text attributes, 128-byte identifiers, and bounded numeric fields. Malformed/contradictory values are omitted. The read-only provider does not imply that maccontrold owns CPU or package-power policy.
+- The daemon asynchronously checks `NameHasOwner` without activating switcheroo-control, then reads `Properties.GetAll` with explicit 250 ms and 750 ms timeouts. Parsing is bounded to 64 GPUs and 2 MiB, validates `…2103 tokens truncated…ifiers, and bounded numeric fields. Malformed/contradictory values are omitted. The read-only provider does not imply that maccontrold owns CPU or package-power policy.
 - Synthetic tests cover CPU policy/EPP values, RAPL counter range and consistent constraints, malformed policy data, contradictory constraints, and explicit unavailable state. Normal, ASan/UBSan, and GCC -fanalyzer build and service suites pass; provider D-Bus integration remains in the normal/analyzer runs and is skipped under ASan due the documented GLib/GIO worker allocation.
 - Session smoke passed duplicate-name rejection and SIGTERM cleanup; reconnect smoke passed bus loss/recovery and 200 concurrent read requests; disposable system-type bus smoke passed policy loading, API registration, cached display/CPU power methods, bus restart, and shutdown.
 - DESTDIR install staging passed for the binary, API XML, system D-Bus service/policy, systemd unit and sysusers file. Offline systemd verification passed with temporary dbus.service/dbus.socket placeholders; security exposure score remains 2.8 (OK).
@@ -232,4 +224,9 @@ Read-only C/GLib/GIO service foundation exists on `codex/read-only-service-found
 - No session daemon or real Xlib probe was executed. No logind session, desktop bus, display server, output arrangement, or hardware was accessed or changed. `Xvfb` is unavailable, so real helper protocol and X server loss behavior remain blocked on test infrastructure.
 - Reviewed and tightened the `GetDisplayTopology` ownership transfer. `McSessionWorker` now sinks only floating query results and takes ownership of ordinary full-reference results; both success and constructor-failure `ReleaseName` replies are explicitly unreffed.
 - `meson test -C /tmp/maccontrold-build`, `meson test -C /tmp/maccontrold-analyzer`, and `meson test -C /tmp/maccontrold-asan` all pass 14/14 after the fixes. LeakSanitizer is enabled in the final ASan build; no reports remain.
-- Next: review remaining cross-project contracts for overlap and update MacOverview/i3 provider boundaries. Then stage the next coherent checkpoint without installing/enabling services. No service was installed or enabled on the host.
+- Lifecycle review found the build-only session process published one initial snapshot but had no invalidation source, so its one-second cache would expire without refresh. Added a two-second main-context polling invalidation while the user bus is online, with the existing 100 ms coalescer, worker and two-second query deadline. The topology freshness allowance is now five seconds to account for bounded query/retry time; polling is explicitly temporary until RandR event monitoring is qualified.
+- The session executable remains build-only and unrun. `Xvfb` is unavailable, so helper behavior and real polling latency have not been measured. No active display or bus was queried.
+- Re-run normal, GCC `-fanalyzer`, and ASan/UBSan/LeakSanitizer suites after the polling change: all three pass 14/14. `git diff --check` passes.
+- DESTDIR staging was repeated after the session refresh changes. The stage contains only the existing system daemon, D-Bus files, systemd system unit and sysusers file; the session executable, Xlib probe and user unit are absent. No service was installed or enabled on the host.
+- Reviewed `docs/maccontrol-integration.md` and `docs/mac-applet-contract.md`: MacOverview remains a separate unprivileged i3/X11 provider, with cached rather than promised live hidden-workspace previews and no display-service coupling. Its remaining independent bootstrap work is assigned to the mac-overview repository; no repository was created here.
+- Next: advance the session display provider from periodic polling toward RandR event invalidation and add a testable event-source boundary. Xvfb is still required for X protocol qualification. No service was installed or enabled on the host.

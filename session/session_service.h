@@ -5,7 +5,7 @@
 
 typedef struct _McSessionService McSessionService;
 
-#define MC_SESSION_TOPOLOGY_MAX_AGE_US (1000000LL)
+#define MC_SESSION_TOPOLOGY_MAX_AGE_US (5000000LL)
 
 McSessionService *mc_session_service_new(GDBusConnection *connection,
     const gchar *session_id, uid_t session_uid, GError **error);

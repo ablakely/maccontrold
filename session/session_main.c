@@ -9,6 +9,11 @@
 #include <signal.h>
 #include <unistd.h>
 
+typedef struct {
+    McSessionDisplayPipeline *pipeline;
+    gboolean bus_online;
+} SessionApp;
+
 static gboolean stop_loop(gpointer data)
 {
     g_main_loop_quit(data);
@@ -18,10 +23,19 @@ static gboolean stop_loop(gpointer data)
 static void bus_state_changed(gboolean online, McSessionService *service,
     const gchar *detail, gpointer data)
 {
-    McSessionDisplayPipeline *pipeline = data;
-    mc_session_display_pipeline_set_service(pipeline,
+    SessionApp *app = data;
+    app->bus_online = online;
+    mc_session_display_pipeline_set_service(app->pipeline,
                                             online ? service : NULL);
     g_message("session bus %s: %s", online ? "online" : "offline", detail);
+}
+
+static gboolean refresh_display(gpointer data)
+{
+    SessionApp *app = data;
+    if (app->bus_online)
+        mc_session_display_pipeline_invalidate(app->pipeline);
+    return G_SOURCE_CONTINUE;
 }
 
 static gboolean current_session_identity(gchar **session_id, GError **error)
@@ -81,8 +95,9 @@ int main(void)
         g_free(session_id);
         return 1;
     }
+    SessionApp app = {.pipeline = pipeline};
     McSessionSupervisor *supervisor = mc_session_supervisor_new(session_id,
-        getuid(), 1000U, 30000U, bus_state_changed, pipeline, NULL, &error);
+        getuid(), 1000U, 30000U, bus_state_changed, &app, NULL, &error);
     g_free(session_id);
     if (!supervisor) {
         g_printerr("maccontrold-session: %s\n", error->message);
@@ -93,9 +108,11 @@ int main(void)
     GMainLoop *loop = g_main_loop_new(NULL, FALSE);
     guint term_source = g_unix_signal_add(SIGTERM, stop_loop, loop);
     guint int_source = g_unix_signal_add(SIGINT, stop_loop, loop);
+    guint refresh_source = g_timeout_add_seconds(2U, refresh_display, &app);
     g_main_loop_run(loop);
     if (term_source) g_source_remove(term_source);
     if (int_source) g_source_remove(int_source);
+    if (refresh_source) g_source_remove(refresh_source);
     mc_session_display_pipeline_set_service(pipeline, NULL);
     mc_session_supervisor_free(supervisor);
     mc_session_display_pipeline_free(pipeline);

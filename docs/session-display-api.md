@@ -130,7 +130,7 @@ provider process becomes preferable.
 
 - At most 16 RandR monitors, 64 outputs, 16 providers, and 128 modes per output are returned. Over-limit results fail explicitly instead of truncating silently.
 - Names, IDs, model strings, and connector labels are at most 128 UTF-8 bytes each; malformed or overlong server values are omitted with provider diagnostics.
-- Initial XRandR queries are bounded to two seconds and cached for up to one second. RandR change events invalidate the cache and schedule one coalesced refresh; event handling does not synchronously rescan for every event.
+- Initial XRandR queries are bounded to two seconds. Until a RandR event source is qualified, the build-only session process polls every two seconds through the debounce/worker pipeline and exposes observations as fresh for at most five seconds. Polling never runs synchronously in the bus method path. The next implementation step should replace polling with bounded RandR event invalidation while retaining a slower recovery poll.
 - Responses remain below 1 MiB and no deeper than 16 nested D-Bus containers. The daemon rejects malformed provider values and reports source error/age without returning stale data as fresh.
 - Disconnect or display-server shutdown marks the provider unavailable. Reconnection revalidates the X display and queries a new snapshot. Never reopen another session's display using credentials copied from a client.
 
