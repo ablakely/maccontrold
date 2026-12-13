@@ -22,6 +22,8 @@ Document complete introspection XML, property types and bounds before freezing s
 
 Stable error namespace proposal: `org.maccontrol.Maccontrold1.Error.*`, with Unsupported, InvalidArgument, NotAuthorized, ProviderUnavailable, Conflict, StaleData and Internal. The current read-only methods rely on standard D-Bus UnknownMethod and InvalidArgs errors; the custom error namespace is not implemented until typed mutations/provider failure contracts are introduced.
 
+The daemon connects asynchronously and keeps its main loop alive across bus loss. Reconnection uses capped exponential delays from one to thirty seconds. It drops service registration and ownership on connection close, then re-registers on a new connection. A live duplicate owner remains fatal instead of retrying in a loop.
+
 Future typed mutations, not implemented or promised: SetPowerProfile(s)->s, SetGraphicsPolicy(s)->s, SetChargeThresholds(uu)->(uu). Validate supported values and caller identity; use Polkit or the responsible provider's existing authorization; return the observed result. Never accept arbitrary file paths, raw SMC keys, raw PCI power commands, arbitrary shell commands or unbounded requests.
 
 ## Providers

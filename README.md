@@ -27,6 +27,8 @@ meson test -C build --print-errorlogs
 
 The test suite starts a private `GTestDBus` and uses a synthetic sysfs/proc root. For a manual user-session smoke test, run `dbus-run-session -- build/maccontrold --session-bus`, then call the read-only methods with `gdbus`. The default runtime mode connects to the system bus; no system-bus policy or activation unit is installed yet.
 
+`sh tests/run-session-smoke.sh build/maccontrold` checks duplicate ownership and read-only calls. `sh tests/run-bus-reconnect-smoke.sh build/maccontrold` uses a disposable D-Bus socket to verify startup retry, bus loss, reconnection and API recovery.
+
 The interface XML is in `data/org.maccontrol.Maccontrold1.xml`. No mutation methods are registered. This is a compatibility starting point, not a release-stable contract until provider types and error behavior receive further review.
 
 See [ROADMAP.md](ROADMAP.md), [architecture](docs/architecture.md) and [AGENTS.md](AGENTS.md).

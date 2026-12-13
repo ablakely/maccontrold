@@ -10,7 +10,7 @@
 - [x] Implement version, capabilities and typed read-only platform inventory.
 - [x] Implement a typed immutable observation cache with monotonic timestamps, maximum age and stale/unavailable states; serve D-Bus platform data from a five-second refreshed cache.
 - [x] Test private D-Bus method signatures, malformed parameters, unsupported methods, duplicate object registration, provider absence and missing files.
-- [ ] Test private bus name ownership conflict, bus loss/reconnect, D-Bus-boundary stale results and provider timeout.
+- [x] Test private bus name ownership conflict, bus absent at startup, bus loss/reconnect and API re-registration. D-Bus-boundary stale results and provider timeout remain open.
 - [ ] Inventory DMI, CPU topology, memory, kernel/OS and safe hardware identifiers.
 - [ ] Build and test without root or running system service.
 
@@ -78,4 +78,12 @@ Initial read-only C/GLib/GIO service skeleton exists on `codex/read-only-service
 - Platform properties include `snapshot-state` and monotonic `snapshot-age-usec`; snapshots become stale after fifteen seconds. The first snapshot is collected before object registration.
 - `GetCapabilities` constructs a new D-Bus value from cached stable string IDs. ASan caught a GVariant lifetime bug during the first cached implementation; it was corrected by storing owned strings rather than retaining a shared GVariant.
 - Normal, ASan/UBSan, and GCC analyzer Meson tests pass. The private session smoke passes registration, duplicate ownership, read-only calls, and SIGTERM cleanup. Host discovery remained read-only.
-- Remaining: system-bus loss/reconnect/name-loss handling; stale result testing at the D-Bus boundary; typed graphics/power providers; license decision; no privileged mutations or system service are installed.
+- Remaining at the cached-snapshot checkpoint: stale result testing at the D-Bus boundary; typed graphics/power providers; license decision; no privileged mutations or system service are installed.
+
+## D-Bus reconnect checkpoint
+
+- The daemon now connects asynchronously, stays alive while the bus is unavailable, and retries with a capped 1/2/4/8/16/30 second backoff. A closed bus connection drops the registered object and name claim before reconnecting and registering a new connection.
+- A live name-owner conflict remains a fatal startup condition with exit status 1; ordinary SIGINT/SIGTERM exits cleanly.
+- `tests/run-bus-reconnect-smoke.sh` passed: daemon startup before bus availability, registration when a private bus appears, bus termination, continued daemon operation, bus restart at the same address, and API recovery.
+- Existing session smoke still covers duplicate ownership and read-only method replies. Rebuilt normal, ASan/UBSan, and analyzer configurations; the full Meson test suite and both smoke scripts pass.
+- Remaining: D-Bus-boundary stale-result/provider-timeout tests, system-bus/Polkit packaging, license decision, and typed hardware providers.
