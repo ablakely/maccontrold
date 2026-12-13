@@ -129,14 +129,15 @@ if xrandr_dep.found()
     link_with: topology_lib,
     install: false)
   test_xrandr = executable('test-maccontrold-session-xrandr',
-    'test_xrandr_snapshot.c',
+    ['test_xrandr_snapshot.c', 'session_display_probe.c'],
     include_directories: include_directories('.'),
-    link_with: [session_xrandr_lib, topology_lib],
+    link_with: [session_xrandr_lib, topology_lib, topology_variant_lib],
     dependencies: [glib_dep, gio_dep, xrandr_dep])
   test('session RandR snapshot synthetic API', test_xrandr, timeout: 10)
 
   session_display_probe = executable('maccontrold-session-display-probe',
-    'session_display_probe_main.c', include_directories: include_directories('.'),
+    ['session_display_probe_main.c', 'session_display_probe.c'],
+    include_directories: include_directories('.'),
     link_with: [session_xrandr_lib, topology_variant_lib, session_probe_lib],
     dependencies: [glib_dep, gio_dep, xrandr_dep, x11_dep], install: false,
     build_by_default: true)

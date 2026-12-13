@@ -1,4 +1,5 @@
 #include "xrandr_snapshot.h"
+#include "session_display_probe.h"
 
 #include <X11/extensions/Xrandr.h>
 #include <string.h>
@@ -204,6 +205,27 @@ static void test_randr15_snapshot(void)
     g_assert_true(mc_xrandr_snapshot_get_global_xft_dpi(snapshot, &global_dpi));
     g_assert_cmpfloat_with_epsilon(global_dpi, 144.0, 0.001);
     mc_xrandr_snapshot_free(snapshot);
+
+    GVariant *serialized = mc_session_display_probe_snapshot(
+        (Display *)(guintptr)1U, 99U, &error);
+    g_assert_no_error(error);
+    g_assert_nonnull(serialized);
+    gdouble serialized_dpi = 0.0;
+    g_assert_true(g_variant_lookup(serialized, "global-xft-dpi", "d",
+                                   &serialized_dpi));
+    g_assert_cmpfloat_with_epsilon(serialized_dpi, 144.0, 0.001);
+    GVariant *outputs = g_variant_lookup_value(serialized, "outputs",
+        G_VARIANT_TYPE("a(sa{sv})"));
+    GVariant *output_tuple = g_variant_get_child_value(outputs, 0U);
+    GVariant *output_properties = g_variant_get_child_value(output_tuple, 1U);
+    const gchar *transform_state = NULL;
+    g_assert_true(g_variant_lookup(output_properties,
+        "current-transform-state", "&s", &transform_state));
+    g_assert_cmpstr(transform_state, ==, "identity");
+    g_variant_unref(output_properties);
+    g_variant_unref(output_tuple);
+    g_variant_unref(outputs);
+    g_variant_unref(serialized);
 }
 
 static void test_nonidentity_output_transform_is_reported(void)
