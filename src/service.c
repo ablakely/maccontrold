@@ -22,6 +22,9 @@ struct mc_service {
     gsize switcheroo_snapshot_length;
     gint64 switcheroo_observed_monotonic_us;
     gboolean switcheroo_pending;
+    GVariant *upower_snapshot;
+    gint64 upower_observed_monotonic_us;
+    gboolean upower_pending;
     gboolean closing;
     gint64 snapshot_max_age_us;
 };
@@ -38,6 +41,7 @@ static void service_unref(struct mc_service *service)
     g_clear_pointer(&service->platform_snapshot, mc_observation_free);
     g_free(service->graphics_snapshot_data);
     g_free(service->switcheroo_snapshot_data);
+    g_clear_pointer(&service->upower_snapshot, g_variant_unref);
     g_strfreev(service->capabilities);
     g_clear_pointer(&service->introspection, g_dbus_node_info_unref);
     g_clear_object(&service->provider_cancellable);
@@ -49,6 +53,7 @@ static void service_unref(struct mc_service *service)
 }
 
 static void query_switcheroo(struct mc_service *service);
+static void query_upower(struct mc_service *service);
 
 static const gchar introspection_xml[] =
     "<node>"
@@ -72,16 +77,42 @@ static const gchar introspection_xml[] =
     " </interface>"
     "</node>";
 
-static void return_power_status(GDBusMethodInvocation *invocation)
+static void return_power_status(struct mc_service *service,
+                                GDBusMethodInvocation *invocation)
 {
     GVariantBuilder status;
     g_variant_builder_init(&status, G_VARIANT_TYPE("a{sv}"));
-    g_variant_builder_add(&status, "{sv}", "provider-available",
-                          g_variant_new_boolean(FALSE));
-    g_variant_builder_add(&status, "{sv}", "provider-state",
-                          g_variant_new_string("unavailable"));
-    g_variant_builder_add(&status, "{sv}", "reason",
-                          g_variant_new_string("No power provider is registered"));
+    gint64 now = g_get_monotonic_time();
+    gint64 age = service->upower_observed_monotonic_us > 0 &&
+        now >= service->upower_observed_monotonic_us
+        ? now - service->upower_observed_monotonic_us : -1;
+    gboolean fresh = service->upower_snapshot && age >= 0 &&
+        age <= service->snapshot_max_age_us;
+    if (service->upower_snapshot) {
+        GVariantIter iter;
+        const gchar *key = NULL;
+        GVariant *value = NULL;
+        g_variant_iter_init(&iter, service->upower_snapshot);
+        while (g_variant_iter_next(&iter, "{&sv}", &key, &value)) {
+            if (g_strcmp0(key, "provider-state") == 0) {
+                g_variant_unref(value);
+                value = g_variant_new_string(fresh ? "fresh" : "stale");
+                g_variant_ref_sink(value);
+            }
+            g_variant_builder_add(&status, "{sv}", key, value);
+            g_variant_unref(value);
+        }
+    } else {
+        g_variant_builder_add(&status, "{sv}", "provider-available",
+                              g_variant_new_boolean(FALSE));
+        g_variant_builder_add(&status, "{sv}", "provider-state",
+                              g_variant_new_string("unavailable"));
+        g_variant_builder_add(&status, "{sv}", "battery-data-state",
+                              g_variant_new_string("unavailable"));
+    }
+    if (age >= 0)
+        g_variant_builder_add(&status, "{sv}", "snapshot-age-usec",
+                              g_variant_new_uint64((guint64)age));
     g_dbus_method_invocation_return_value(invocation,
         g_variant_new("(@a{sv})", g_variant_builder_end(&status)));
 }
@@ -142,11 +173,17 @@ static void refresh_platform_snapshot(struct mc_service *service)
     g_variant_unref(graphics_variant);
     gboolean switcheroo_present = switcheroo_devices_present &&
                                   switcheroo_fresh;
+    gboolean upower_fresh = service->upower_snapshot &&
+        service->upower_observed_monotonic_us > 0 &&
+        now >= service->upower_observed_monotonic_us &&
+        now - service->upower_observed_monotonic_us <=
+            service->snapshot_max_age_us;
     gsize capability_count = g_variant_n_children(capability_variant);
     gsize graphics_capability_count = (drm_present ? 1U : 0U) +
                                       (switcheroo_present ? 1U : 0U);
+    gsize extra_capability_count = upower_fresh ? 1U : 0U;
     gchar **capabilities = g_try_new0(gchar *, capability_count +
-                                      graphics_capability_count + 1U);
+        graphics_capability_count + extra_capability_count + 1U);
     if (capabilities) {
         for (gsize i = 0; i < capability_count; i++) {
             GVariant *child = g_variant_get_child_value(capability_variant, i);
@@ -175,6 +212,13 @@ static void refresh_platform_snapshot(struct mc_service *service)
             g_strfreev(capabilities);
             capabilities = NULL;
         }
+        if (capabilities && upower_fresh)
+            capabilities[next_capability++] = g_strdup("power.upower-status");
+        if (capabilities && upower_fresh &&
+            !capabilities[next_capability - 1U]) {
+            g_strfreev(capabilities);
+            capabilities = NULL;
+        }
     }
     g_variant_unref(capability_variant);
     gint64 observed = g_get_monotonic_time();
@@ -198,6 +242,7 @@ static gboolean refresh_timer(gpointer user_data)
     if (service->closing) return G_SOURCE_REMOVE;
     refresh_platform_snapshot(service);
     query_switcheroo(service);
+    query_upower(service);
     return G_SOURCE_CONTINUE;
 }
 
@@ -280,6 +325,136 @@ static void query_switcheroo(struct mc_service *service)
         G_VARIANT_TYPE("(b)"), G_DBUS_CALL_FLAGS_NONE, 250,
         service->provider_cancellable,
         switcheroo_name_owner_done, service_ref(service));
+}
+
+struct upower_request {
+    struct mc_service *service;
+    GVariant *root_properties;
+};
+
+static void upower_request_free(struct upower_request *request)
+{
+    if (!request) return;
+    g_clear_pointer(&request->root_properties, g_variant_unref);
+    service_unref(request->service);
+    g_free(request);
+}
+
+static void upower_request_finish(struct upower_request *request,
+                                  GVariant *device_properties,
+                                  GError *error)
+{
+    struct mc_service *service = request->service;
+    if (!service->closing && !error && request->root_properties) {
+        GVariant *status = mc_upower_status(request->root_properties,
+                                            device_properties, &error);
+        if (status) {
+            status = g_variant_ref_sink(status);
+            g_clear_pointer(&service->upower_snapshot, g_variant_unref);
+            service->upower_snapshot = status;
+            service->upower_observed_monotonic_us = g_get_monotonic_time();
+            refresh_platform_snapshot(service);
+        }
+    }
+    if (error) {
+        g_debug("UPower observation unavailable: %s", error->message);
+        g_error_free(error);
+    }
+    service->upower_pending = FALSE;
+    upower_request_free(request);
+}
+
+static void upower_device_properties_done(GObject *source,
+                                          GAsyncResult *result,
+                                          gpointer user_data)
+{
+    struct upower_request *request = user_data;
+    GError *error = NULL;
+    GVariant *reply = g_dbus_connection_call_finish(G_DBUS_CONNECTION(source),
+                                                    result, &error);
+    GVariant *properties = reply ? g_variant_get_child_value(reply, 0U) : NULL;
+    upower_request_finish(request, properties, error);
+    g_clear_pointer(&properties, g_variant_unref);
+    g_clear_pointer(&reply, g_variant_unref);
+}
+
+static void upower_root_properties_done(GObject *source, GAsyncResult *result,
+                                        gpointer user_data)
+{
+    struct upower_request *request = user_data;
+    struct mc_service *service = request->service;
+    GError *error = NULL;
+    GVariant *reply = g_dbus_connection_call_finish(G_DBUS_CONNECTION(source),
+                                                    result, &error);
+    request->root_properties = reply
+        ? g_variant_get_child_value(reply, 0U) : NULL;
+    g_clear_pointer(&reply, g_variant_unref);
+    const gchar *device_path = NULL;
+    GVariant *device = request->root_properties
+        ? g_variant_lookup_value(request->root_properties, "DisplayDevice",
+                                 G_VARIANT_TYPE_OBJECT_PATH) : NULL;
+    if (device) g_variant_get(device, "&o", &device_path);
+    if (!service->closing && !error && device_path &&
+        g_strcmp0(device_path, "/") != 0) {
+        g_dbus_connection_call(service->connection, "org.freedesktop.UPower",
+            device_path, "org.freedesktop.DBus.Properties", "GetAll",
+            g_variant_new("(s)", "org.freedesktop.UPower.Device"),
+            G_VARIANT_TYPE("(a{sv})"), G_DBUS_CALL_FLAGS_NO_AUTO_START,
+            750, service->provider_cancellable,
+            upower_device_properties_done, request);
+        g_clear_pointer(&device, g_variant_unref);
+        g_clear_pointer(&error, g_error_free);
+        return;
+    }
+    if (device && g_strcmp0(device_path, "/") == 0) {
+        g_variant_unref(device);
+        device = NULL;
+    }
+    upower_request_finish(request, NULL, error);
+    g_clear_pointer(&device, g_variant_unref);
+}
+
+static void upower_name_owner_done(GObject *source, GAsyncResult *result,
+                                   gpointer user_data)
+{
+    struct upower_request *request = user_data;
+    struct mc_service *service = request->service;
+    GError *error = NULL;
+    GVariant *reply = g_dbus_connection_call_finish(G_DBUS_CONNECTION(source),
+                                                    result, &error);
+    gboolean has_owner = FALSE;
+    if (reply) g_variant_get(reply, "(b)", &has_owner);
+    g_clear_pointer(&reply, g_variant_unref);
+    if (!service->closing && !error && has_owner) {
+        g_dbus_connection_call(service->connection, "org.freedesktop.UPower",
+            "/org/freedesktop/UPower", "org.freedesktop.DBus.Properties",
+            "GetAll", g_variant_new("(s)", "org.freedesktop.UPower"),
+            G_VARIANT_TYPE("(a{sv})"), G_DBUS_CALL_FLAGS_NO_AUTO_START, 750,
+            service->provider_cancellable, upower_root_properties_done, request);
+        g_clear_error(&error);
+        return;
+    }
+    service->upower_pending = FALSE;
+    if (error) {
+        g_debug("UPower owner lookup unavailable: %s", error->message);
+        g_error_free(error);
+    }
+    upower_request_free(request);
+}
+
+static void query_upower(struct mc_service *service)
+{
+    if (service->closing || service->upower_pending ||
+        g_dbus_connection_is_closed(service->connection)) return;
+    struct upower_request *request = g_try_new0(struct upower_request, 1);
+    if (!request) return;
+    request->service = service_ref(service);
+    service->upower_pending = TRUE;
+    g_dbus_connection_call(service->connection, "org.freedesktop.DBus",
+        "/org/freedesktop/DBus", "org.freedesktop.DBus", "NameHasOwner",
+        g_variant_new("(s)", "org.freedesktop.UPower"), G_VARIANT_TYPE("(b)"),
+        G_DBUS_CALL_FLAGS_NONE, 250, service->provider_cancellable,
+        upower_name_owner_done, request);
 }
 
 static void method_call(GDBusConnection *connection, const gchar *sender,
@@ -367,7 +542,7 @@ static void method_call(GDBusConnection *connection, const gchar *sender,
         g_dbus_method_invocation_return_value(invocation,
             g_variant_new("(@a(sa{sv}))", g_variant_builder_end(&devices)));
     } else if (g_strcmp0(method_name, "GetPowerStatus") == 0) {
-        return_power_status(invocation);
+        return_power_status(service, invocation);
     } else {
         g_dbus_method_invocation_return_error(invocation, G_DBUS_ERROR,
             G_DBUS_ERROR_UNKNOWN_METHOD, "Unsupported method: %s", method_name);
@@ -433,6 +608,7 @@ struct mc_service *mc_service_register_with_options(
         &interface_vtable, service, NULL, error);
     if (!service->registration_id) goto fail;
     query_switcheroo(service);
+    query_upower(service);
     return service;
 fail:
     mc_service_unregister(service);
@@ -464,7 +640,7 @@ void mc_service_unregister(struct mc_service *service)
                                              service->registration_id);
     service->registration_id = 0U;
     g_cancellable_cancel(service->provider_cancellable);
-    while (service->switcheroo_pending)
+    while (service->switcheroo_pending || service->upower_pending)
         g_main_context_iteration(g_main_context_default(), TRUE);
     service_unref(service);
 }

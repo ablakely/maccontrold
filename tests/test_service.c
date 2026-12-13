@@ -296,6 +296,88 @@ static void test_unavailable_providers_are_explicit(
     g_variant_unref(reply);
 }
 
+static void test_upower_parsing(void)
+{
+    GVariantBuilder root;
+    g_variant_builder_init(&root, G_VARIANT_TYPE("a{sv}"));
+    g_variant_builder_add(&root, "{sv}", "OnBattery",
+                          g_variant_new_boolean(TRUE));
+    GVariant *root_properties = g_variant_ref_sink(g_variant_builder_end(&root));
+    GVariantBuilder device;
+    g_variant_builder_init(&device, G_VARIANT_TYPE("a{sv}"));
+    g_variant_builder_add(&device, "{sv}", "IsPresent",
+                          g_variant_new_boolean(TRUE));
+    g_variant_builder_add(&device, "{sv}", "Percentage",
+                          g_variant_new_double(76.5));
+    g_variant_builder_add(&device, "{sv}", "State",
+                          g_variant_new_uint32(2U));
+    g_variant_builder_add(&device, "{sv}", "EnergyFull",
+                          g_variant_new_double(70.0));
+    g_variant_builder_add(&device, "{sv}", "TimeToEmpty",
+                          g_variant_new_int64(7200));
+    GVariant *device_properties =
+        g_variant_ref_sink(g_variant_builder_end(&device));
+    GError *error = NULL;
+    GVariant *status = mc_upower_status(root_properties, device_properties,
+                                        &error);
+    g_assert_no_error(error);
+    g_assert_nonnull(status);
+    gboolean available = FALSE;
+    gboolean on_battery = FALSE;
+    gboolean present = FALSE;
+    gdouble percentage = 0.0;
+    const gchar *state = NULL;
+    gint64 time_to_empty = 0;
+    g_assert_true(g_variant_lookup(status, "provider-available", "b",
+                                   &available));
+    g_assert_true(available);
+    g_assert_true(g_variant_lookup(status, "on-battery", "b", &on_battery));
+    g_assert_true(on_battery);
+    g_assert_true(g_variant_lookup(status, "battery-present", "b", &present));
+    g_assert_true(present);
+    g_assert_true(g_variant_lookup(status, "battery-percentage", "d",
+                                   &percentage));
+    g_assert_cmpfloat(percentage, ==, 76.5);
+    g_assert_true(g_variant_lookup(status, "battery-state", "&s", &state));
+    g_assert_cmpstr(state, ==, "discharging");
+    g_assert_true(g_variant_lookup(status, "time-to-empty-sec", "x",
+                                   &time_to_empty));
+    g_assert_cmpint(time_to_empty, ==, 7200);
+    g_variant_unref(status);
+    g_variant_unref(device_properties);
+
+    g_variant_builder_init(&device, G_VARIANT_TYPE("a{sv}"));
+    g_variant_builder_add(&device, "{sv}", "IsPresent",
+                          g_variant_new_boolean(TRUE));
+    g_variant_builder_add(&device, "{sv}", "Percentage",
+                          g_variant_new_double(101.0));
+    device_properties = g_variant_ref_sink(g_variant_builder_end(&device));
+    status = mc_upower_status(root_properties, device_properties, &error);
+    g_assert_no_error(error);
+    g_assert_null(g_variant_lookup_value(status, "battery-percentage", NULL));
+    g_variant_unref(status);
+    g_variant_unref(device_properties);
+
+    g_variant_builder_init(&device, G_VARIANT_TYPE("a{sv}"));
+    g_variant_builder_add(&device, "{sv}", "IsPresent",
+                          g_variant_new_boolean(FALSE));
+    g_variant_builder_add(&device, "{sv}", "Percentage",
+                          g_variant_new_double(0.0));
+    device_properties = g_variant_ref_sink(g_variant_builder_end(&device));
+    status = mc_upower_status(root_properties, device_properties, &error);
+    g_assert_no_error(error);
+    g_assert_null(g_variant_lookup_value(status, "battery-percentage", NULL));
+    g_variant_unref(status);
+    g_variant_unref(device_properties);
+
+    g_variant_unref(root_properties);
+
+    status = mc_upower_status(NULL, NULL, &error);
+    g_assert_null(status);
+    g_assert_error(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT);
+    g_clear_error(&error);
+}
+
 static void test_graphics_runtime_safety(struct test_fixture *fixture,
                                          gconstpointer data)
 {
@@ -743,6 +825,215 @@ static void test_switcheroo_parsing(void)
     g_variant_unref(raw);
 }
 
+static const gchar upower_mock_xml[] =
+    "<node><interface name='org.freedesktop.UPower'>"
+    "<property name='OnBattery' type='b' access='read'/>"
+    "<property name='DisplayDevice' type='o' access='read'/>"
+    "</interface><interface name='org.freedesktop.UPower.Device'>"
+    "<property name='IsPresent' type='b' access='read'/>"
+    "<property name='Percentage' type='d' access='read'/>"
+    "<property name='State' type='u' access='read'/>"
+    "<property name='EnergyFull' type='d' access='read'/>"
+    "</interface></node>";
+
+struct upower_mock_object { gboolean root; };
+
+static GVariant *upower_mock_get_property(GDBusConnection *connection,
+    const gchar *sender, const gchar *object_path, const gchar *interface_name,
+    const gchar *property_name, GError **error, gpointer user_data)
+{
+    (void)connection; (void)sender; (void)object_path; (void)interface_name;
+    (void)error;
+    struct upower_mock_object *object = user_data;
+    if (object->root && g_strcmp0(property_name, "OnBattery") == 0)
+        return g_variant_ref_sink(g_variant_new_boolean(TRUE));
+    if (object->root && g_strcmp0(property_name, "DisplayDevice") == 0)
+        return g_variant_ref_sink(g_variant_new_object_path(
+            "/org/freedesktop/UPower/devices/DisplayDevice"));
+    if (!object->root && g_strcmp0(property_name, "IsPresent") == 0)
+        return g_variant_ref_sink(g_variant_new_boolean(TRUE));
+    if (!object->root && g_strcmp0(property_name, "Percentage") == 0)
+        return g_variant_ref_sink(g_variant_new_double(81.25));
+    if (!object->root && g_strcmp0(property_name, "State") == 0)
+        return g_variant_ref_sink(g_variant_new_uint32(2U));
+    if (!object->root && g_strcmp0(property_name, "EnergyFull") == 0)
+        return g_variant_ref_sink(g_variant_new_double(70.0));
+    return NULL;
+}
+
+static void start_upower_mock(GDBusConnection *connection,
+                              guint registrations[2],
+                              GDBusNodeInfo **node_info)
+{
+    GError *error = NULL;
+    GVariant *reply = g_dbus_connection_call_sync(connection,
+        "org.freedesktop.DBus", "/org/freedesktop/DBus",
+        "org.freedesktop.DBus", "RequestName",
+        g_variant_new("(su)", "org.freedesktop.UPower", 0U),
+        G_VARIANT_TYPE("(u)"), G_DBUS_CALL_FLAGS_NONE, 1000, NULL, &error);
+    g_assert_no_error(error);
+    guint32 request_result = 0U;
+    g_variant_get(reply, "(u)", &request_result);
+    g_assert_cmpuint(request_result, ==, 1U);
+    g_variant_unref(reply);
+    *node_info = g_dbus_node_info_new_for_xml(upower_mock_xml, &error);
+    g_assert_no_error(error);
+    static const GDBusInterfaceVTable vtable = {
+        .get_property = upower_mock_get_property
+    };
+    static struct upower_mock_object root_object = { .root = TRUE };
+    static struct upower_mock_object device_object = { .root = FALSE };
+    registrations[0] = g_dbus_connection_register_object(connection,
+        "/org/freedesktop/UPower", (*node_info)->interfaces[0], &vtable,
+        &root_object, NULL, &error);
+    g_assert_no_error(error);
+    registrations[1] = g_dbus_connection_register_object(connection,
+        "/org/freedesktop/UPower/devices/DisplayDevice",
+        (*node_info)->interfaces[1], &vtable, &device_object, NULL, &error);
+    g_assert_no_error(error);
+    g_assert_cmpuint(registrations[0], !=, 0U);
+    g_assert_cmpuint(registrations[1], !=, 0U);
+}
+
+static void stop_upower_mock(GDBusConnection *connection,
+                             const guint registrations[2],
+                             GDBusNodeInfo *node_info)
+{
+    g_dbus_connection_unregister_object(connection, registrations[0]);
+    g_dbus_connection_unregister_object(connection, registrations[1]);
+    (void)g_dbus_connection_call_sync(connection, "org.freedesktop.DBus",
+        "/org/freedesktop/DBus", "org.freedesktop.DBus", "ReleaseName",
+        g_variant_new("(s)", "org.freedesktop.UPower"),
+        G_VARIANT_TYPE("(u)"), G_DBUS_CALL_FLAGS_NONE, 1000, NULL, NULL);
+    g_dbus_node_info_unref(node_info);
+}
+
+static void test_upower_dbus_provider(struct test_fixture *fixture,
+                                      gconstpointer data)
+{
+    (void)data;
+    if (g_getenv("MC_SKIP_SWITCHEROO_DBUS")) {
+        g_test_skip("Private GDBus Properties.GetAll has a host GLib/GIO LeakSanitizer worker allocation; parser and normal provider tests remain enabled");
+        return;
+    }
+    mc_service_unregister(fixture->service);
+    fixture->service = NULL;
+    guint registrations[2] = {0U, 0U};
+    GDBusNodeInfo *node_info = NULL;
+    start_upower_mock(fixture->connection, registrations, &node_info);
+    const struct mc_service_options options = {
+        .platform_snapshot_max_age_us = 800 * G_TIME_SPAN_MILLISECOND,
+        .platform_refresh_interval_ms = 100U
+    };
+    GError *error = NULL;
+    fixture->service = mc_service_register_with_options(fixture->connection,
+        &fixture->roots, &options, &error);
+    g_assert_no_error(error);
+    g_assert_nonnull(fixture->service);
+    GVariant *reply = NULL;
+    GVariant *status = NULL;
+    gboolean available = FALSE;
+    gint64 deadline = g_get_monotonic_time() + 3 * G_USEC_PER_SEC;
+    while (g_get_monotonic_time() < deadline) {
+        reply = call_method(fixture, "GetPowerStatus", g_variant_new("()"),
+                            &error);
+        g_assert_no_error(error);
+        status = g_variant_get_child_value(reply, 0U);
+        g_variant_lookup(status, "provider-available", "b", &available);
+        if (available) break;
+        g_variant_unref(status);
+        g_variant_unref(reply);
+        status = NULL;
+        reply = NULL;
+        g_usleep(10000U);
+    }
+    g_assert_true(available);
+    gboolean on_battery = FALSE;
+    gboolean battery_present = FALSE;
+    gdouble percentage = 0.0;
+    const gchar *state = NULL;
+    g_assert_true(g_variant_lookup(status, "on-battery", "b", &on_battery));
+    g_assert_true(on_battery);
+    g_assert_true(g_variant_lookup(status, "battery-present", "b",
+                                   &battery_present));
+    g_assert_true(battery_present);
+    g_assert_true(g_variant_lookup(status, "battery-percentage", "d",
+                                   &percentage));
+    g_assert_cmpfloat(percentage, ==, 81.25);
+    g_assert_true(g_variant_lookup(status, "battery-state", "&s", &state));
+    g_assert_cmpstr(state, ==, "discharging");
+    g_variant_unref(status);
+    g_variant_unref(reply);
+
+    stop_upower_mock(fixture->connection, registrations, node_info);
+    gint64 stale_deadline = g_get_monotonic_time() + 1000 *
+                            G_TIME_SPAN_MILLISECOND;
+    gboolean stale = FALSE;
+    while (!stale && g_get_monotonic_time() < stale_deadline) {
+        reply = call_method(fixture, "GetPowerStatus", g_variant_new("()"),
+                            &error);
+        g_assert_no_error(error);
+        status = g_variant_get_child_value(reply, 0U);
+        g_variant_lookup(status, "provider-state", "&s", &state);
+        stale = g_strcmp0(state, "stale") == 0;
+        if (!stale) {
+            g_variant_unref(status);
+            g_variant_unref(reply);
+            status = NULL;
+            reply = NULL;
+            g_usleep(10000U);
+        }
+    }
+    g_assert_true(stale);
+    g_variant_unref(reply);
+    reply = NULL;
+    gboolean has_power_capability = FALSE;
+    GVariantIter iter;
+    const gchar *capability = NULL;
+    deadline = g_get_monotonic_time() + 500 * G_TIME_SPAN_MILLISECOND;
+    do {
+        reply = call_method(fixture, "GetCapabilities", g_variant_new("()"),
+                            &error);
+        g_assert_no_error(error);
+        GVariant *capabilities = g_variant_get_child_value(reply, 0U);
+        has_power_capability = FALSE;
+        g_variant_iter_init(&iter, capabilities);
+        while (g_variant_iter_next(&iter, "&s", &capability))
+            if (g_strcmp0(capability, "power.upower-status") == 0)
+                has_power_capability = TRUE;
+        g_variant_unref(capabilities);
+        g_variant_unref(reply);
+        if (has_power_capability) g_usleep(10000U);
+    } while (has_power_capability && g_get_monotonic_time() < deadline);
+    g_assert_false(has_power_capability);
+    g_assert_true(g_variant_lookup(status, "battery-percentage", "d",
+                                   &percentage));
+    g_assert_cmpfloat(percentage, ==, 81.25);
+    g_variant_unref(status);
+
+    start_upower_mock(fixture->connection, registrations, &node_info);
+    available = FALSE;
+    deadline = g_get_monotonic_time() + 3 * G_USEC_PER_SEC;
+    while (!available && g_get_monotonic_time() < deadline) {
+        reply = call_method(fixture, "GetPowerStatus", g_variant_new("()"),
+                            &error);
+        g_assert_no_error(error);
+        status = g_variant_get_child_value(reply, 0U);
+        g_variant_lookup(status, "provider-state", "&s", &state);
+        available = g_strcmp0(state, "fresh") == 0;
+        g_variant_unref(status);
+        g_variant_unref(reply);
+        if (!available) g_usleep(10000U);
+    }
+    g_assert_true(available);
+    mc_service_unregister(fixture->service);
+    fixture->service = NULL;
+    stop_upower_mock(fixture->connection, registrations, node_info);
+    g_assert_true(g_dbus_connection_flush_sync(fixture->connection, NULL,
+                                               &error));
+    g_assert_no_error(error);
+}
+
 static void test_duplicate_object_registration(struct test_fixture *fixture,
                                                gconstpointer data)
 {
@@ -900,8 +1191,11 @@ int main(int argc, char **argv)
         setup_fixture, test_malformed_and_unsupported_calls, teardown_fixture);
     g_test_add_func("/providers/switcheroo-bounds",
                     test_switcheroo_parsing);
+    g_test_add_func("/providers/upower-bounds", test_upower_parsing);
     g_test_add("/providers/switcheroo-dbus", struct test_fixture, NULL,
         setup_fixture, test_switcheroo_dbus_provider, teardown_fixture);
+    g_test_add("/providers/upower-dbus", struct test_fixture, NULL,
+        setup_fixture, test_upower_dbus_provider, teardown_fixture);
     g_test_add("/dbus/duplicate-object", struct test_fixture, NULL,
         setup_fixture, test_duplicate_object_registration, teardown_fixture);
     g_test_add("/platform/missing-data", struct test_fixture, NULL,

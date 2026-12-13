@@ -18,6 +18,8 @@ Follow the existing MacControl integration contract:
 - `GetGraphicsDevices() -> (a(sa{sv}))`: stable-per-boot IDs and typed observed properties.
 - `GetPowerStatus() -> (a{sv})`: provider availability, observation freshness and power/battery/CPU data.
 
+The current UPower snapshot is optional and cached. It includes `OnBattery` and, when available from the standard `DisplayDevice`, battery presence, percentage, state, energy/rate and time estimates. Missing fields are omitted; unavailable values are never encoded as zero. `provider-state` is `unavailable`, `fresh` or `stale`, and `snapshot-age-usec` is monotonic age. The `power.upower-status` capability is advertised only while a provider snapshot is fresh. This is observation only; UPower charge-threshold capability and CPU/power-profile ownership remain unimplemented.
+
 Document complete introspection XML, property types and bounds before freezing signatures. Providers must have bounded execution time, independent availability/error state and monotonic observation timestamps. Platform inventory is cached, refreshed every five seconds, and marked stale after fifteen seconds. Current platform file reads are capped at 4096 bytes per file; refresh currently runs on the main context outside D-Bus method dispatch. Never substitute zero for unknown values. Avoid waking runtime-suspended GPUs through discovery. Unknown fields/capabilities are additive; incompatible changes require a new major interface.
 
 `GetPlatform` removes stale platform values from the reply and returns explicit stale state and monotonic age. The service API allows bounded freshness/refresh timing for tests and future providers; production uses the documented 15 s/5 s defaults.

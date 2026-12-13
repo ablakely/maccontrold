@@ -18,9 +18,9 @@
 - [x] Enumerate DRM cards from sysfs, checking runtime status before reading PCI identity. Suspended devices are represented with identity unqueried; no render node or GPU telemetry is opened.
 - [x] Query switcheroo-control devices with bounded asynchronous calls and keep its observations distinct from DRM identity, without waking suspended GPUs.
 - [x] Expose fresh per-process PRIME launch metadata as capability-discovered observations; distinguish that metadata from observed GPU state and desired policy.
-- [ ] Read UPower battery/AC status, standard charge threshold capability and CPU/power profile telemetry.
+- [x] Read bounded UPower battery/AC observations from its documented read-only D-Bus properties; charge thresholds and CPU/power profile telemetry remain separate work.
 - [ ] Read backlight and keyboard brightness capabilities.
-- [ ] Verify independent behavior when macfand, UPower or switcheroo-control are unavailable.
+- [x] Verify provider absence independently: startup and provider loss do not require macfand, UPower, or switcheroo-control; stale readings are kept distinct from fresh capability advertisements.
 
 ## Phase 3 — Display management (early functional priority)
 - [ ] Define user-session backend and authenticated session API.
@@ -139,3 +139,14 @@ Read-only C/GLib/GIO service foundation exists on `codex/read-only-service-found
 - ASan/UBSan parser, platform, graphics and service tests pass. The private GDBus `Properties.GetAll` integration case is explicitly skipped in sanitizer builds on this host: GLib/GIO 2.90.2 reports a 140-byte LeakSanitizer allocation with all allocation frames inside its D-Bus worker/message decoding path. The same integration test passes normally without suppressing sanitizer findings.
 - The provider remains optional and independently unavailable when the bus name has no owner. No physical GPU, SMC, fan, PCI power-state, runtime PM, or display mutation occurred. This does not qualify switcheroo-control/device cross-provider identity correlation or maccontrold system-bus sandboxing.
 - Next: qualify the staged system-bus service in a disposable system bus/container, then add bounded UPower observations and provider health/freshness tests.
+
+## UPower read-only observations checkpoint (2026-12-13)
+
+- Added optional non-activating UPower owner discovery and asynchronous bounded property reads. GetPowerStatus serves a cache and never calls UPower synchronously. Startup and provider absence remain non-fatal.
+- Read only OnBattery plus the standard DisplayDevice properties IsPresent, Percentage, State, energy/rate and estimated time fields. Unknown/missing properties are omitted; invalid percentages, negative or implausible energy values, and unbounded estimates are rejected. No charge-threshold support is inferred from UPower battery status.
+- Provider calls have separate 250 ms owner and 750 ms property timeouts. Snapshot age uses monotonic time; provider loss leaves the last observation explicitly stale and removes power.upower-status from fresh capabilities. Switcheroo and UPower remain independent optional providers.
+- Synthetic parser tests cover typed values, battery state mapping, invalid/absent battery percentage omission and invalid input. A private-bus integration test covers fresh AC/battery data, provider disappearance, stale cache retention, capability expiry and provider recovery.
+- meson test -C /tmp/maccontrold-build --print-errorlogs: passed (normal private-bus integration enabled). meson test -C /tmp/maccontrold-asan --print-errorlogs: passed (parser and other service tests; private Properties.GetAll tests skipped for this host's GLib/GIO worker-thread LeakSanitizer allocation). GCC -fanalyzer build and full synthetic suite passed, including private D-Bus provider tests.
+- During test development, gdb exposed a double unref in the test's own reply handling; the fixture was corrected and rerun. No product refcount finding remains in the normal suite.
+- No host UPower service, battery control, charge threshold, physical GPU, system policy, or hardware mutation was used. The behavior is synthetic and does not qualify UPower availability or field support on a specific machine.
+- Next: qualify the staged system-bus service in a disposable service manager/bus, then implement independent standard backlight and power-profile observations.
