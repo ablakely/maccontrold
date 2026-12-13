@@ -15,7 +15,7 @@ McSessionQueryController *mc_session_query_controller_new(
     gpointer user_data, GDestroyNotify destroy);
 void mc_session_query_controller_invalidate(
     McSessionQueryController *controller);
-void mc_session_query_controller_complete(
+gboolean mc_session_query_controller_complete(
     McSessionQueryController *controller, guint64 generation);
 gboolean mc_session_query_controller_is_in_flight(
     const McSessionQueryController *controller);

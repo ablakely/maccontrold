@@ -9,6 +9,7 @@ struct _McSessionQueryController {
     guint timeout_ms;
     guint64 generation;
     gboolean in_flight;
+    gboolean timed_out;
     gboolean dirty;
     McSessionQueryStartFunc start;
     McSessionQueryTimeoutFunc timeout;
@@ -24,10 +25,8 @@ static gboolean query_deadline(gpointer data)
     if (source) g_source_unref(source);
     if (!controller->in_flight) return G_SOURCE_REMOVE;
     guint64 generation = controller->generation;
-    controller->in_flight = FALSE;
+    controller->timed_out = TRUE;
     controller->timeout(generation, controller->user_data);
-    if (controller->dirty)
-        mc_session_refresh_coalescer_queue(controller->coalescer);
     return G_SOURCE_REMOVE;
 }
 
@@ -37,6 +36,7 @@ static void start_query(gpointer data)
     if (controller->in_flight || !controller->dirty) return;
     controller->dirty = FALSE;
     controller->in_flight = TRUE;
+    controller->timed_out = FALSE;
     controller->generation++;
     if (controller->generation == 0U) controller->generation++;
     controller->deadline_source = g_timeout_source_new(controller->timeout_ms);
@@ -89,13 +89,15 @@ void mc_session_query_controller_invalidate(
         mc_session_refresh_coalescer_queue(controller->coalescer);
 }
 
-void mc_session_query_controller_complete(
+gboolean mc_session_query_controller_complete(
     McSessionQueryController *controller, guint64 generation)
 {
     if (!controller || !controller->in_flight ||
         generation != controller->generation)
-        return;
+        return FALSE;
+    gboolean result_is_current = !controller->timed_out;
     controller->in_flight = FALSE;
+    controller->timed_out = FALSE;
     if (controller->deadline_source) {
         g_source_destroy(controller->deadline_source);
         g_source_unref(controller->deadline_source);
@@ -103,6 +105,7 @@ void mc_session_query_controller_complete(
     }
     if (controller->dirty)
         mc_session_refresh_coalescer_queue(controller->coalescer);
+    return result_is_current;
 }
 
 gboolean mc_session_query_controller_is_in_flight(

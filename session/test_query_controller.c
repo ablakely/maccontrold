@@ -18,7 +18,8 @@ static void on_start(guint64 generation, gpointer data)
     if (test->invalidate_during_first && test->starts == 1U)
         mc_session_query_controller_invalidate(test->controller);
     if (test->complete_immediately)
-        mc_session_query_controller_complete(test->controller, generation);
+        g_assert_true(mc_session_query_controller_complete(test->controller,
+                                                             generation));
     if (test->starts >= 2U || test->timeouts)
         g_main_loop_quit(test->loop);
 }
@@ -59,10 +60,15 @@ static void test_deadline_ignores_late_completion(void)
     g_main_loop_run(test.loop);
     g_assert_cmpuint(test.starts, ==, 1U);
     g_assert_cmpuint(test.timeouts, ==, 1U);
-    g_assert_false(mc_session_query_controller_is_in_flight(test.controller));
-    mc_session_query_controller_complete(test.controller, test.last_generation);
+    g_assert_true(mc_session_query_controller_is_in_flight(test.controller));
+    mc_session_query_controller_invalidate(test.controller);
+    g_assert_false(mc_session_query_controller_complete(test.controller,
+                                                         test.last_generation));
     g_assert_cmpuint(test.timeouts, ==, 1U);
-    g_assert_cmpuint(test.starts, ==, 1U);
+    g_assert_false(mc_session_query_controller_is_in_flight(test.controller));
+    g_main_loop_run(test.loop);
+    g_assert_cmpuint(test.starts, ==, 2U);
+    g_assert_cmpuint(test.timeouts, ==, 1U);
     mc_session_query_controller_free(test.controller);
     g_main_loop_unref(test.loop);
 }
