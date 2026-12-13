@@ -33,7 +33,11 @@ installed API and provider access on their distribution.
 
 No Polkit policy is installed because there are no mutation methods. A future
 privileged mutation requires typed validation and a separately reviewed
-authorization policy before any package exposes it.
+authorization policy before any package exposes it. The service currently runs
+as an unprivileged account with protected kernel tunables; a Polkit approval
+alone cannot grant it write access. See [mutation-authorization.md](mutation-authorization.md)
+for the caller identity, stable error, provider boundary, and narrow broker
+requirements.
 
 ## Staging checks
 

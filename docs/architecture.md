@@ -40,7 +40,12 @@ Document complete introspection XML, property types and bounds before freezing s
 
 `GetPlatform` removes stale platform values from the reply and returns explicit stale state and monotonic age. The service API allows bounded freshness/refresh timing for tests and future providers; production uses the documented 15 s/5 s defaults.
 
-Stable error namespace proposal: `org.maccontrol.Maccontrold1.Error.*`, with Unsupported, InvalidArgument, NotAuthorized, ProviderUnavailable, Conflict, StaleData and Internal. The current read-only methods rely on standard D-Bus UnknownMethod and InvalidArgs errors; the custom error namespace is not implemented until typed mutations/provider failure contracts are introduced.
+Stable error namespace proposal: `org.maccontrol.Maccontrold1.Error.*`, with Unsupported, InvalidArgument, NotAuthorized, ProviderUnavailable, Conflict, StaleData, Failed and Internal. The current read-only methods rely on standard D-Bus UnknownMethod and InvalidArgs errors; the custom error namespace is not implemented until typed mutations/provider failure contracts are introduced.
+
+Typed mutation authorization, sender identity binding, stable error names,
+provider boundaries and the privileged-helper constraint for this unprivileged
+service are specified in [mutation-authorization.md](mutation-authorization.md).
+No mutation methods or Polkit actions are currently installed.
 
 The daemon connects asynchronously and keeps its main loop alive across bus loss. Reconnection uses capped exponential delays from one to thirty seconds. It drops service registration and ownership on connection close, then re-registers on a new connection. A live duplicate owner remains fatal instead of retrying in a loop. Service teardown cancels and drains every pending provider request, including systemd policy diagnostics, before releasing its final service reference; callbacks check the closing state and cannot publish into a detached service.
 
