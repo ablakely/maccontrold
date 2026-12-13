@@ -94,3 +94,9 @@ Initial read-only C/GLib/GIO service skeleton exists on `codex/read-only-service
 - Added a D-Bus integration test using a 1-microsecond snapshot lifetime. `GetPlatform` reports `snapshot-state=stale`, exposes monotonic age, and omits stale platform values rather than presenting them as current.
 - Normal, ASan/UBSan and GCC analyzer builds/tests pass; private D-Bus ownership, startup-loss, bus-restart, API recovery, and shutdown smokes also pass.
 - No graphics, battery, power, display, or policy providers exist yet, so provider-specific execution timeout behavior is not implemented or qualified.
+
+## System service packaging preparation
+
+- Added D-Bus activation metadata, a read-only system-bus name policy, a static systemd unit, and a `sysusers.d` account definition. The unit runs without root, capabilities, devices, home access, or writable system paths and restarts only on failure.
+- `DESTDIR=/tmp/maccontrold-stage-system ninja -C /tmp/maccontrold-build install` passed and staged the executable, introspection XML, D-Bus activation/policy files, systemd unit and sysusers fragment under `/usr`. `systemd-analyze verify --recursive-errors=no --root=/tmp/maccontrold-stage-system` and XML parsing passed.
+- These are not installed or enabled on the host. Polkit is not applicable while the API is read-only. Runtime system-bus activation and sandbox behavior remain unqualified and must be tested in a disposable system bus/container before a package is released.

@@ -26,6 +26,8 @@ Stable error namespace proposal: `org.maccontrol.Maccontrold1.Error.*`, with Uns
 
 The daemon connects asynchronously and keeps its main loop alive across bus loss. Reconnection uses capped exponential delays from one to thirty seconds. It drops service registration and ownership on connection close, then re-registers on a new connection. A live duplicate owner remains fatal instead of retrying in a loop.
 
+Initial package artifacts run the service as a dedicated unprivileged account with a system-bus name policy and a hardened systemd unit. D-Bus activation points to that unit. Read-only methods are available to local bus clients; no Polkit action is needed until privileged mutations exist. Staging these files does not enable or activate the host service.
+
 Future typed mutations, not implemented or promised: SetPowerProfile(s)->s, SetGraphicsPolicy(s)->s, SetChargeThresholds(uu)->(uu). Validate supported values and caller identity; use Polkit or the responsible provider's existing authorization; return the observed result. Never accept arbitrary file paths, raw SMC keys, raw PCI power commands, arbitrary shell commands or unbounded requests.
 
 ## Providers

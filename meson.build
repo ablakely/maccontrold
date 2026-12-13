@@ -24,3 +24,12 @@ test('service API and read-only platform snapshot', test_service,
 
 install_data('data/org.maccontrol.Maccontrold1.xml',
   install_dir: join_paths(get_option('datadir'), 'dbus-1', 'interfaces'))
+install_data('data/system/org.maccontrol.Maccontrold1.service',
+  install_dir: join_paths(get_option('datadir'), 'dbus-1', 'system-services'))
+install_data('data/system/org.maccontrol.Maccontrold1.conf',
+  install_dir: join_paths(get_option('datadir'), 'dbus-1', 'system.d'))
+install_data('data/system/maccontrold.service',
+  install_dir: join_paths(get_option('libdir'), 'systemd', 'system'))
+install_data('data/system/maccontrold.sysusers',
+  install_dir: join_paths(get_option('libdir'), 'sysusers.d'),
+  rename: 'maccontrold.conf')

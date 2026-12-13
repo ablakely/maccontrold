@@ -1,0 +1,5 @@
+[D-BUS Service]
+Name=org.maccontrol.Maccontrold1
+Exec=/usr/bin/maccontrold
+User=maccontrold
+SystemdService=maccontrold.service
