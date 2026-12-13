@@ -283,11 +283,17 @@ static void refresh_platform_snapshot(struct mc_service *service)
         now >= service->power_profile_observed_monotonic_us &&
         now - service->power_profile_observed_monotonic_us <=
             service->snapshot_max_age_us;
+    gboolean policy_services_fresh = service->policy_services_snapshot &&
+        service->policy_services_observed_monotonic_us > 0 &&
+        now >= service->policy_services_observed_monotonic_us &&
+        now - service->policy_services_observed_monotonic_us <=
+            service->snapshot_max_age_us;
     gsize capability_count = g_variant_n_children(capability_variant);
     gsize graphics_capability_count = (drm_present ? 1U : 0U) +
                                       (switcheroo_present ? 1U : 0U);
     gsize extra_capability_count = (upower_fresh ? 1U : 0U) +
-                                   (profile_fresh ? 1U : 0U);
+                                   (profile_fresh ? 1U : 0U) +
+                                   (policy_services_fresh ? 1U : 0U);
     gsize display_capability_count =
         g_variant_n_children(display_capability_variant);
     gsize cpu_capability_count = g_variant_n_children(cpu_capability_variant);
@@ -336,6 +342,14 @@ static void refresh_platform_snapshot(struct mc_service *service)
             capabilities[next_capability++] = g_strdup(
                 "power.profile-readback");
         if (capabilities && profile_fresh &&
+            !capabilities[next_capability - 1U]) {
+            g_strfreev(capabilities);
+            capabilities = NULL;
+        }
+        if (capabilities && policy_services_fresh)
+            capabilities[next_capability++] = g_strdup(
+                "power.policy-service-diagnostics");
+        if (capabilities && policy_services_fresh &&
             !capabilities[next_capability - 1U]) {
             g_strfreev(capabilities);
             capabilities = NULL;
@@ -779,6 +793,7 @@ static void policy_services_done(GObject *source, GAsyncResult *result,
             service->policy_services_snapshot = g_variant_ref_sink(status);
             service->policy_services_observed_monotonic_us =
                 g_get_monotonic_time();
+            refresh_platform_snapshot(service);
         }
     }
     if (error) {

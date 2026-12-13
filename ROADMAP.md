@@ -200,7 +200,7 @@ Read-only C/GLib/GIO service foundation exists on `codex/read-only-service-found
 
 ## Policy service diagnostics (2026-12-13)
 
-- Added `GetPolicyOwnershipStatus`, backed by an asynchronous 750 ms `systemd1.Manager.ListUnits` request with no service activation. It reports observed state for a bounded list of common systemd power managers and labels active/activating matches as *possible conflicts*.
+- Added `GetPolicyOwnershipStatus`, backed by an asynchronous 750 ms `systemd1.Manager.ListUnits` request with no service activation. It reports observed state for a bounded list of common systemd power managers and labels active/activating matches as *possible conflicts*. Fresh data advertises `power.policy-service-diagnostics` through `GetCapabilities`.
 - The response states `known-systemd-units-only` coverage and `not-provided-by-systemd` ownership attribution. Sysfs CPU/RAPL values do not identify their last writer; this diagnostic is not ownership proof and must not authorize future policy writes.
 - Parser tests cover active TLP, inactive power-profiles-daemon, unrelated active services, malformed reply types, and unavailable-provider status. A private-bus integration test returns a synthetic active `tuned.service` from ListUnits and verifies the possible-conflict response.
 - Normal and GCC `-fanalyzer` suites pass, including the positive systemd D-Bus path. ASan/UBSan passes for the parser and other service tests; the private systemd D-Bus round trip is skipped there because this host GLib/GIO runtime reports a 140-byte worker-thread allocation leak in D-Bus message decoding.

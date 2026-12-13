@@ -897,6 +897,20 @@ static void test_policy_status_active_manager(
         if (!observed_active) g_usleep(10 * 1000);
     }
     g_assert_true(observed_active);
+    GVariant *capability_reply = call_method(fixture, "GetCapabilities",
+        g_variant_new("()"), &error);
+    g_assert_no_error(error);
+    GVariant *capabilities = g_variant_get_child_value(capability_reply, 0U);
+    gboolean has_policy_diagnostics = FALSE;
+    GVariantIter capability_iter;
+    const gchar *capability = NULL;
+    g_variant_iter_init(&capability_iter, capabilities);
+    while (g_variant_iter_next(&capability_iter, "&s", &capability))
+        if (g_strcmp0(capability, "power.policy-service-diagnostics") == 0)
+            has_policy_diagnostics = TRUE;
+    g_assert_true(has_policy_diagnostics);
+    g_variant_unref(capabilities);
+    g_variant_unref(capability_reply);
     (void)g_dbus_connection_call_sync(fixture->connection,
         "org.freedesktop.DBus", "/org/freedesktop/DBus",
         "org.freedesktop.DBus", "ReleaseName",
