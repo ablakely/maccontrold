@@ -1,7 +1,7 @@
 # maccontrold roadmap
 
 ## Phase 0 — Bootstrap
-- [x] Establish independent repository, architecture and development instructions.
+- [x] Continue in the owner-created independent repository, architecture and development instructions.
 - [ ] Confirm license with owner before importing third-party implementation.
 - [x] Add C/GLib/GIO Meson skeleton, test runner, explicit read-only development mode, and documented dependencies.
 - [x] Define initial introspection XML and stable platform capability IDs; mutation errors remain future work.
@@ -11,8 +11,8 @@
 - [x] Implement a typed immutable observation cache with monotonic timestamps, maximum age and stale/unavailable states; serve D-Bus platform data from a five-second refreshed cache.
 - [x] Test private D-Bus method signatures, malformed parameters, unsupported methods, duplicate object registration, provider absence and missing files.
 - [x] Test private bus name ownership conflict, bus absent at startup, bus loss/reconnect, API re-registration and stale D-Bus results. Provider-specific timeout remains open until a provider exists.
-- [ ] Inventory DMI, CPU topology, memory, kernel/OS and safe hardware identifiers.
-- [ ] Build and test without root or running system service.
+- [x] Inventory bounded DMI, CPU topology, memory, kernel/OS and safe hardware identifiers.
+- [x] Build and test without root or running system service.
 
 ## Phase 2 — Graphics and power
 - [x] Enumerate DRM cards from sysfs, checking runtime status before reading PCI identity. Suspended devices are represented with identity unqueried; no render node or GPU telemetry is opened.
@@ -45,6 +45,26 @@
 - [ ] Coordinate MacOverview and MacConnect integration without mandatory dependencies.
 - [ ] Decide future macctl repository and package ownership explicitly.
 
+## MacControl integration contract
+
+The owner created `ablakely/maccontrold`; development is authorized on `codex/read-only-service-foundation`. Keep `main` unchanged. The C/GLib/GIO daemon owns platform inventory and supported platform policy only. It never owns cooling, which remains with standalone macfand, and it does not depend on the CrackBook kernel. macctl can be an unprivileged client in this repository unless repository ownership is explicitly changed.
+
+`org.maccontrol.Maccontrold1` version 1 is read-only. Clients discover behavior through `GetCapabilities` and consume typed observations with freshness; they do not infer support from model or kernel strings. macfand's `org.maccontrol.Macfand1` remains independently available. macctl and MacApplet aggregate both services as separate providers and show partial availability. No GUI or client writes sysfs/SMC. Session display and workspace operations stay in user-session components; mac-overview owns i3 interaction and MacConnect owns transport/logical-display behavior.
+
+Graphics discovery is capability based. The current DRM provider checks runtime status before PCI identity and suppresses identity reads for suspended or unknown devices. Future switcheroo-control support consumes its read-only system-bus GPU preference metadata; it must not turn launch preferences into system GPU power policy or initiate a wake. switcheroo-control documents `net.hadess.SwitcherooControl` at `/net/hadess/SwitcherooControl`, including `NumGPUs` and `GPUs` properties; validate exact property availability through introspection and tolerate absent or unknown properties. Use advertised environment pairs only for per-process launch preferences. Keep DRM inventory as independent evidence and label mismatches rather than silently merging identities.
+
+No mutations are implemented. A later typed action requires a provider-owned capability, bounded validation, caller authorization, observed-result reporting, conflict handling, rollback where applicable, and synthetic failure tests. Read-only status remains usable when optional services are absent or restart. D-Bus snapshots use monotonic age and explicit unavailable/stale state. New fields and capability IDs are additive within API major 1; incompatible changes require a new major interface.
+
+### Component bootstrap plans
+
+- **maccontrold:** existing repository and read-only service foundation. Continue bounded provider snapshots (switcheroo-control, UPower, CPU/power and brightness) and isolated system-bus packaging tests before typed mutations.
+- **macctl:** initially build as an unprivileged executable alongside maccontrold only if API client contracts remain independent. Discover each service/capability at runtime, return partial status, offer human and schema-versioned JSON output, and surface explicit unsupported/transport errors. Keep fan requests on macfand's authorized API.
+- **mac-applet:** separate GTK repository. Begin with read-only per-service status and cooling/sensor history; expose controls only after the owner API advertises and authorizes them. Keep session display preferences outside the system daemon and never require root.
+- **mac-overview:** separate optional Xorg/i3 repository. Use i3 IPC for layout and actions; XComposite/XDamage only through a cooperating preview provider. Hidden workspace images are cached snapshots or placeholders. Measure animation frame pacing, input latency, idle use and Retina rendering on Intel before claiming 60 Hz. Touchégg can trigger transitions but does not provide compositor-grade finger tracking.
+- **linux-crackbook:** independently maintained kernel project. maccontrold reports discovered capabilities and never requires this kernel for ordinary inventory or service operation.
+
+MacOverview has an owner-authorized development branch and remains an independent user-session application. No additional repository creation or default-branch update is implied by these plans.
+
 ## Phase 6 — Packaging and release
 - [ ] Build independent Arch packages and inspect staged contents.
 - [ ] Validate systemd/D-Bus/Polkit policies, least privilege, upgrade/removal in isolated roots.
@@ -54,7 +74,7 @@
 
 ## Qualification status
 
-Initial read-only C/GLib/GIO service skeleton exists on `codex/read-only-service-foundation`. It registers the API object, serves bounded DMI/CPU/OS/kernel/memory fields from fixed read-only paths, and reports graphics/power providers unavailable without inventing telemetry. Platform snapshot freshness and D-Bus reconnect behavior are synthetically qualified. No root deployment, mutation, GPU enumeration, battery provider, or package is qualified. Synthetic private D-Bus tests are separate from physical hardware qualification; continue platform inventory and read-only provider discovery.
+Read-only C/GLib/GIO service foundation exists on `codex/read-only-service-foundation`. It serves bounded DMI/CPU/OS/kernel/memory and DRM inventory from fixed read-only paths, and reports unavailable providers without inventing telemetry. Platform freshness, D-Bus reconnect, and synthetic graphics observations are qualified. System service artifacts are staged and statically checked; no root deployment, mutation, battery provider, or package installation is qualified. Synthetic private D-Bus tests are separate from physical hardware qualification; continue provider discovery.
 
 ## Checkpoint evidence (2026-12-13)
 
