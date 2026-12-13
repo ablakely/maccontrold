@@ -1,0 +1,288 @@
+#include "xrandr_snapshot.h"
+
+#include <X11/extensions/Xrandr.h>
+#include <string.h>
+
+#define MC_TOPOLOGY_MAX_TOTAL_MODES \
+    (MC_TOPOLOGY_MAX_OUTPUTS * MC_TOPOLOGY_MAX_MODES)
+
+struct _McXrandrSnapshot {
+    McTopologyInput topology;
+    McTopologyMonitor monitors[MC_TOPOLOGY_MAX_MONITORS];
+    McTopologyOutput outputs[MC_TOPOLOGY_MAX_OUTPUTS];
+    McTopologyMode modes[MC_TOPOLOGY_MAX_TOTAL_MODES];
+    RROutput output_ids[MC_TOPOLOGY_MAX_OUTPUTS];
+    gchar **monitor_output_names[MC_TOPOLOGY_MAX_MONITORS];
+    GPtrArray *strings;
+    gint monitor_count;
+    gint output_count;
+    gint mode_count;
+};
+
+static gboolean snapshot_error(GError **error, const gchar *message)
+{
+    g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, message);
+    return FALSE;
+}
+
+static gchar *save_string(McXrandrSnapshot *snapshot, const gchar *value,
+                          GError **error)
+{
+    if (!value || !value[0] || strlen(value) > MC_TOPOLOGY_NAME_MAX_BYTES ||
+        !g_utf8_validate(value, -1, NULL)) {
+        snapshot_error(error, "RandR returned an invalid or overlong name");
+        return NULL;
+    }
+    gchar *copy = g_strdup(value);
+    if (!copy) {
+        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_NO_SPACE,
+                            "Unable to copy RandR name");
+        return NULL;
+    }
+    g_ptr_array_add(snapshot->strings, copy);
+    return copy;
+}
+
+static const gchar *find_output_name(const McXrandrSnapshot *snapshot,
+                                     RROutput id)
+{
+    for (gint i = 0; i < snapshot->output_count; i++) {
+        if (snapshot->output_ids[i] == id)
+            return snapshot->outputs[i].name;
+    }
+    return NULL;
+}
+
+static gboolean append_monitor(McXrandrSnapshot *snapshot, const gchar *name,
+                               gint x, gint y, guint width, guint height,
+                               const RROutput *output_ids, gint output_count,
+                               GError **error)
+{
+    if (snapshot->monitor_count >= (gint)MC_TOPOLOGY_MAX_MONITORS ||
+        output_count < 0 || output_count > (gint)MC_TOPOLOGY_MAX_OUTPUTS)
+        return snapshot_error(error, "RandR monitor count exceeds API bounds");
+    gint index = snapshot->monitor_count;
+    gchar *stored_name = save_string(snapshot, name, error);
+    if (!stored_name) return FALSE;
+    gchar **names = g_try_new0(gchar *, (gsize)output_count);
+    if (output_count && !names) {
+        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_NO_SPACE,
+                            "Unable to allocate monitor output references");
+        return FALSE;
+    }
+    for (gint i = 0; i < output_count; i++) {
+        const gchar *output_name = find_output_name(snapshot, output_ids[i]);
+        if (!output_name) {
+            g_free(names);
+            return snapshot_error(error,
+                                  "RandR monitor references an unknown output");
+        }
+        names[i] = (gchar *)output_name;
+    }
+    snapshot->monitor_output_names[index] = names;
+    snapshot->monitors[index] = (McTopologyMonitor){
+        stored_name, x, y, width, height, output_count > 0,
+        (guint)output_count, (const gchar *const *)names
+    };
+    snapshot->monitor_count++;
+    return TRUE;
+}
+
+static gboolean collect_outputs(McXrandrSnapshot *snapshot, Display *display,
+                                Window root, XRRScreenResources *resources,
+                                GError **error)
+{
+    if (resources->noutput < 0 ||
+        resources->noutput > (int)MC_TOPOLOGY_MAX_OUTPUTS)
+        return snapshot_error(error, "RandR output count exceeds API bounds");
+    for (int i = 0; i < resources->noutput; i++) {
+        XRROutputInfo *info = XRRGetOutputInfo(display, resources,
+                                                resources->outputs[i]);
+        if (!info) return snapshot_error(error, "RandR output query failed");
+        if (info->nameLen <= 0 || info->nameLen > (int)MC_TOPOLOGY_NAME_MAX_BYTES ||
+            info->nmode < 0 || info->nmode > (int)MC_TOPOLOGY_MAX_MODES ||
+            snapshot->mode_count + info->nmode >
+                (int)MC_TOPOLOGY_MAX_TOTAL_MODES) {
+            XRRFreeOutputInfo(info);
+            return snapshot_error(error, "RandR output exceeds API bounds");
+        }
+        gchar *raw_name = g_strndup(info->name, (gsize)info->nameLen);
+        gchar *name = raw_name ? save_string(snapshot, raw_name, error) : NULL;
+        g_free(raw_name);
+        if (!name) {
+            XRRFreeOutputInfo(info);
+            return FALSE;
+        }
+        McTopologyOutput *output = &snapshot->outputs[snapshot->output_count++];
+        snapshot->output_ids[snapshot->output_count - 1] = resources->outputs[i];
+        output->name = name;
+        output->provider_name = NULL;
+        output->mode_count = (guint)info->nmode;
+        for (int j = 0; j < info->nmode; j++) {
+            XRRModeInfo *mode_info = NULL;
+            for (int k = 0; k < resources->nmode; k++) {
+                if (resources->modes[k].id == info->modes[j]) {
+                    mode_info = &resources->modes[k];
+                    break;
+                }
+            }
+            if (!mode_info) {
+                XRRFreeOutputInfo(info);
+                return snapshot_error(error, "RandR mode reference is invalid");
+            }
+            gchar *raw_mode_name = g_strndup(mode_info->name,
+                                               (gsize)mode_info->nameLength);
+            gchar *mode_name = raw_mode_name ? save_string(snapshot,
+                raw_mode_name, error) : NULL;
+            g_free(raw_mode_name);
+            if (!mode_name) {
+                XRRFreeOutputInfo(info);
+                return FALSE;
+            }
+            snapshot->modes[snapshot->mode_count++] = (McTopologyMode){
+                mode_name, mode_info->width, mode_info->height,
+                mode_info->dotClock, mode_info->hTotal, mode_info->vTotal
+            };
+        }
+        XRRFreeOutputInfo(info);
+    }
+    (void)root;
+    return TRUE;
+}
+
+static gboolean collect_randr15_monitors(McXrandrSnapshot *snapshot,
+                                         Display *display, Window root,
+                                         GError **error)
+{
+    int count = 0;
+    XRRMonitorInfo *monitors = XRRGetMonitors(display, root, True, &count);
+    if (!monitors && count != 0)
+        return snapshot_error(error, "RandR monitor query failed");
+    if (count < 0 || count > (int)MC_TOPOLOGY_MAX_MONITORS) {
+        if (monitors) XRRFreeMonitors(monitors);
+        return snapshot_error(error, "RandR monitor count exceeds API bounds");
+    }
+    gboolean ok = TRUE;
+    for (int i = 0; i < count && ok; i++) {
+        char *atom_name = XGetAtomName(display, monitors[i].name);
+        if (!atom_name) {
+            ok = snapshot_error(error, "RandR monitor name is unavailable");
+            break;
+        }
+        gchar *name = g_strdup(atom_name);
+        XFree(atom_name);
+        if (!name) {
+            g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_NO_SPACE,
+                                "Unable to allocate RandR monitor name");
+            ok = FALSE;
+            break;
+        }
+        ok = append_monitor(snapshot, name, monitors[i].x, monitors[i].y,
+            monitors[i].width, monitors[i].height, monitors[i].outputs,
+            monitors[i].noutput, error);
+        g_free(name);
+    }
+    if (monitors) XRRFreeMonitors(monitors);
+    return ok;
+}
+
+static gboolean collect_crtc_fallback(McXrandrSnapshot *snapshot,
+                                      Display *display, Window root,
+                                      XRRScreenResources *resources,
+                                      GError **error)
+{
+    for (int i = 0; i < resources->ncrtc; i++) {
+        XRRCrtcInfo *crtc = XRRGetCrtcInfo(display, resources,
+                                           resources->crtcs[i]);
+        if (!crtc) return snapshot_error(error, "RandR CRTC query failed");
+        if (crtc->mode != None && crtc->noutput > 0) {
+            gchar *name = g_strdup_printf("crtc-%lu", resources->crtcs[i]);
+            gboolean ok = name && append_monitor(snapshot, name, crtc->x,
+                crtc->y, crtc->width, crtc->height, crtc->outputs,
+                crtc->noutput, error);
+            g_free(name);
+            XRRFreeCrtcInfo(crtc);
+            if (!ok) return FALSE;
+        } else {
+            XRRFreeCrtcInfo(crtc);
+        }
+    }
+    (void)root;
+    return TRUE;
+}
+
+McXrandrSnapshot *mc_xrandr_snapshot_new(Display *display, GError **error)
+{
+    if (!display) {
+        snapshot_error(error, "An X display connection is required");
+        return NULL;
+    }
+    int event_base = 0, error_base = 0, major = 1, minor = 2;
+    if (!XRRQueryExtension(display, &event_base, &error_base) ||
+        !XRRQueryVersion(display, &major, &minor)) {
+        snapshot_error(error, "RandR extension is unavailable");
+        return NULL;
+    }
+    Window root = RootWindow(display, DefaultScreen(display));
+    XRRScreenResources *resources = XRRGetScreenResourcesCurrent(display, root);
+    if (!resources) {
+        snapshot_error(error, "RandR screen resources are unavailable");
+        return NULL;
+    }
+    if (resources->nmode < 0 || resources->ncrtc < 0 ||
+        resources->nmode > (int)MC_TOPOLOGY_MAX_TOTAL_MODES ||
+        resources->ncrtc > (int)MC_TOPOLOGY_MAX_OUTPUTS) {
+        XRRFreeScreenResources(resources);
+        snapshot_error(error, "RandR screen resources exceed API bounds");
+        return NULL;
+    }
+    McXrandrSnapshot *snapshot = g_try_new0(McXrandrSnapshot, 1);
+    if (!snapshot) {
+        XRRFreeScreenResources(resources);
+        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_NO_SPACE,
+                            "Unable to allocate RandR snapshot");
+        return NULL;
+    }
+    snapshot->strings = g_ptr_array_new_with_free_func(g_free);
+    if (!snapshot->strings || !collect_outputs(snapshot, display, root,
+                                               resources, error)) {
+        mc_xrandr_snapshot_free(snapshot);
+        XRRFreeScreenResources(resources);
+        return NULL;
+    }
+    gboolean ok;
+    if (major > 1 || (major == 1 && minor >= 5))
+        ok = collect_randr15_monitors(snapshot, display, root, error);
+    else
+        ok = collect_crtc_fallback(snapshot, display, root, resources, error);
+    XRRFreeScreenResources(resources);
+    if (!ok) {
+        mc_xrandr_snapshot_free(snapshot);
+        return NULL;
+    }
+    snapshot->topology = (McTopologyInput){
+        snapshot->monitors, (gsize)snapshot->monitor_count,
+        snapshot->outputs, (gsize)snapshot->output_count,
+        snapshot->modes, (gsize)snapshot->mode_count, NULL, 0
+    };
+    if (!mc_topology_validate(&snapshot->topology, error)) {
+        mc_xrandr_snapshot_free(snapshot);
+        return NULL;
+    }
+    return snapshot;
+}
+
+const McTopologyInput *mc_xrandr_snapshot_get_topology(
+    const McXrandrSnapshot *snapshot)
+{
+    return snapshot ? &snapshot->topology : NULL;
+}
+
+void mc_xrandr_snapshot_free(McXrandrSnapshot *snapshot)
+{
+    if (!snapshot) return;
+    for (gint i = 0; i < snapshot->monitor_count; i++)
+        g_free(snapshot->monitor_output_names[i]);
+    if (snapshot->strings) g_ptr_array_free(snapshot->strings, TRUE);
+    g_free(snapshot);
+}

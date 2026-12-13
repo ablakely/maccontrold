@@ -1,0 +1,14 @@
+#ifndef MACCONTROLD_SESSION_XRANDR_SNAPSHOT_H
+#define MACCONTROLD_SESSION_XRANDR_SNAPSHOT_H
+
+#include "topology.h"
+#include <X11/Xlib.h>
+
+typedef struct _McXrandrSnapshot McXrandrSnapshot;
+
+McXrandrSnapshot *mc_xrandr_snapshot_new(Display *display, GError **error);
+const McTopologyInput *mc_xrandr_snapshot_get_topology(
+    const McXrandrSnapshot *snapshot);
+void mc_xrandr_snapshot_free(McXrandrSnapshot *snapshot);
+
+#endif
