@@ -10,6 +10,7 @@ static gboolean oversized_resources;
 static gboolean malformed_mode_timing;
 static gboolean dangling_monitor_output;
 static gboolean invalid_transform;
+static gboolean nonidentity_crtc_transform;
 static const gchar *resource_manager_string = "Xft.dpi: 144.0\n";
 
 char *XResourceManagerString(Display *display)
@@ -111,6 +112,20 @@ XRRCrtcInfo *XRRGetCrtcInfo(Display *display,
     return info;
 }
 
+Status XRRGetCrtcTransform(Display *display, RRCrtc crtc,
+                           XRRCrtcTransformAttributes **attributes)
+{
+    (void)display;
+    g_assert_cmpuint(crtc, ==, 2U);
+    *attributes = g_new0(XRRCrtcTransformAttributes, 1);
+    (*attributes)->currentTransform.matrix[0][0] = 1 << 16;
+    (*attributes)->currentTransform.matrix[1][1] = 1 << 16;
+    (*attributes)->currentTransform.matrix[2][2] = 1 << 16;
+    if (nonidentity_crtc_transform)
+        (*attributes)->currentTransform.matrix[0][0] = 2 << 16;
+    return 1;
+}
+
 void XRRFreeCrtcInfo(XRRCrtcInfo *info)
 {
     if (!info) return;
@@ -184,10 +199,29 @@ static void test_randr15_snapshot(void)
     g_assert_false(topology->monitors[0].reflected_y);
     g_assert_cmpstr(topology->outputs[0].current_mode, ==, "1920x1080");
     g_assert_cmpuint(topology->outputs[0].mode_count, ==, 1U);
+    g_assert_cmpstr(topology->outputs[0].current_transform_state, ==, "identity");
     gdouble global_dpi = 0.0;
     g_assert_true(mc_xrandr_snapshot_get_global_xft_dpi(snapshot, &global_dpi));
     g_assert_cmpfloat_with_epsilon(global_dpi, 144.0, 0.001);
     mc_xrandr_snapshot_free(snapshot);
+}
+
+static void test_nonidentity_output_transform_is_reported(void)
+{
+    server_major = 1;
+    server_minor = 5;
+    extension_available = TRUE;
+    nonidentity_crtc_transform = TRUE;
+    GError *error = NULL;
+    McXrandrSnapshot *snapshot = mc_xrandr_snapshot_new(
+        (Display *)(guintptr)1U, 99U, &error);
+    g_assert_no_error(error);
+    g_assert_nonnull(snapshot);
+    const McTopologyInput *topology = mc_xrandr_snapshot_get_topology(snapshot);
+    g_assert_cmpstr(topology->outputs[0].current_transform_state, ==,
+                    "non-identity");
+    mc_xrandr_snapshot_free(snapshot);
+    nonidentity_crtc_transform = FALSE;
 }
 
 static void test_pre_15_crtc_fallback(void)
@@ -276,6 +310,7 @@ int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
     g_test_add_func("/xrandr/randr15-snapshot", test_randr15_snapshot);
+    g_test_add_func("/xrandr/nonidentity-transform", test_nonidentity_output_transform_is_reported);
     g_test_add_func("/xrandr/pre15-crtc-fallback", test_pre_15_crtc_fallback);
     g_test_add_func("/xrandr/unavailable-bounds", test_unavailable_extension_and_oversize);
     g_test_add_func("/xrandr/malformed-data", test_reject_malformed_snapshot_data);

@@ -108,7 +108,10 @@ gboolean mc_topology_validate(const McTopologyInput *input, GError **error)
             o->mode_offset > input->mode_count ||
             o->mode_count > input->mode_count - o->mode_offset ||
             (o->active && !valid_name(o->current_mode)) ||
-            (o->provider_name && !valid_name(o->provider_name)))
+            (o->provider_name && !valid_name(o->provider_name)) ||
+            (o->current_transform_state &&
+             !g_str_equal(o->current_transform_state, "identity") &&
+             !g_str_equal(o->current_transform_state, "non-identity")))
             return fail(error, "Output has invalid identity or mode count");
         output_names[i] = o->name;
         if (o->provider_name) {

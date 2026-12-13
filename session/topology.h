@@ -33,6 +33,7 @@ typedef struct {
     gboolean active;
     const gchar *current_mode;
     const gchar *provider_name;
+    const gchar *current_transform_state;
 } McTopologyOutput;
 
 typedef struct {

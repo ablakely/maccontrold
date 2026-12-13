@@ -225,6 +225,7 @@ static gboolean collect_outputs(McXrandrSnapshot *snapshot, Display *display,
         output->active = info->connection == RR_Connected && info->crtc != None;
         output->current_mode = NULL;
         output->provider_name = NULL;
+        output->current_transform_state = NULL;
         if (output->active) {
             XRRCrtcInfo *crtc = XRRGetCrtcInfo(display, resources, info->crtc);
             if (!crtc) {
@@ -242,6 +243,21 @@ static gboolean collect_outputs(McXrandrSnapshot *snapshot, Display *display,
                     snapshot_error(error, "RandR active output mode is invalid");
                 g_hash_table_unref(mode_index);
                 return FALSE;
+            }
+            if (snapshot->randr_major > 1U ||
+                (snapshot->randr_major == 1U && snapshot->randr_minor >= 3U)) {
+                XRRCrtcTransformAttributes *attributes = NULL;
+                if (XRRGetCrtcTransform(display, info->crtc, &attributes) != 0 &&
+                    attributes) {
+                    XTransform identity = {{{0}}};
+                    for (gsize diagonal = 0; diagonal < 3U; diagonal++)
+                        identity.matrix[diagonal][diagonal] = 1 << 16;
+                    output->current_transform_state =
+                        memcmp(&attributes->currentTransform, &identity,
+                               sizeof(identity)) == 0
+                            ? "identity" : "non-identity";
+                    XFree(attributes);
+                }
             }
         }
         for (int j = 0; j < info->nmode; j++) {

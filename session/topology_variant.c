@@ -127,6 +127,10 @@ GVariant *mc_topology_to_variant(const McTopologyInput *topology,
         if (output->current_mode)
             g_variant_builder_add(&properties, "{sv}", "current-mode",
                                   g_variant_new_string(output->current_mode));
+        if (output->current_transform_state)
+            g_variant_builder_add(&properties, "{sv}",
+                "current-transform-state",
+                g_variant_new_string(output->current_transform_state));
         GVariantBuilder modes;
         g_variant_builder_init(&modes, G_VARIANT_TYPE("a(sa{sv})"));
         for (gsize j = output->mode_offset;
