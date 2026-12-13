@@ -30,6 +30,8 @@ struct mc_service {
     GVariant *power_profile_snapshot;
     gint64 power_profile_observed_monotonic_us;
     gboolean power_profile_pending;
+    GVariant *cpu_power_snapshot;
+    gint64 cpu_power_observed_monotonic_us;
     gboolean closing;
     gint64 snapshot_max_age_us;
 };
@@ -49,6 +51,7 @@ static void service_unref(struct mc_service *service)
     g_clear_pointer(&service->upower_snapshot, g_variant_unref);
     g_clear_pointer(&service->display_snapshot, g_variant_unref);
     g_clear_pointer(&service->power_profile_snapshot, g_variant_unref);
+    g_clear_pointer(&service->cpu_power_snapshot, g_variant_unref);
     g_strfreev(service->capabilities);
     g_clear_pointer(&service->introspection, g_dbus_node_info_unref);
     g_clear_object(&service->provider_cancellable);
@@ -86,6 +89,9 @@ static const gchar introspection_xml[] =
     "   <arg name='status' type='a{sv}' direction='out'/>"
     "  </method>"
     "  <method name='GetPowerProfileStatus'>"
+    "   <arg name='status' type='a{sv}' direction='out'/>"
+    "  </method>"
+    "  <method name='GetCpuPowerStatus'>"
     "   <arg name='status' type='a{sv}' direction='out'/>"
     "  </method>"
     " </interface>"
@@ -138,6 +144,9 @@ static void refresh_platform_snapshot(struct mc_service *service)
     GVariant *display_capability_variant = NULL;
     GVariant *display_variant = mc_display_status(&service->roots,
                                                    &display_capability_variant);
+    GVariant *cpu_capability_variant = NULL;
+    GVariant *cpu_power_variant = mc_cpu_power_status(&service->roots,
+                                                       &cpu_capability_variant);
     GVariant *drm_devices = g_variant_ref_sink(mc_graphics_devices(&service->roots));
     gboolean drm_present = g_variant_n_children(drm_devices) > 0U;
     GVariantBuilder graphics_builder;
@@ -207,9 +216,10 @@ static void refresh_platform_snapshot(struct mc_service *service)
                                    (profile_fresh ? 1U : 0U);
     gsize display_capability_count =
         g_variant_n_children(display_capability_variant);
+    gsize cpu_capability_count = g_variant_n_children(cpu_capability_variant);
     gchar **capabilities = g_try_new0(gchar *, capability_count +
         graphics_capability_count + extra_capability_count +
-        display_capability_count + 1U);
+        display_capability_count + cpu_capability_count + 1U);
     if (capabilities) {
         for (gsize i = 0; i < capability_count; i++) {
             GVariant *child = g_variant_get_child_value(capability_variant, i);
@@ -266,9 +276,23 @@ static void refresh_platform_snapshot(struct mc_service *service)
             }
             next_capability++;
         }
+        for (gsize i = 0; capabilities && i < cpu_capability_count; i++) {
+            GVariant *child = g_variant_get_child_value(
+                cpu_capability_variant, i);
+            capabilities[next_capability] =
+                g_strdup(g_variant_get_string(child, NULL));
+            g_variant_unref(child);
+            if (!capabilities[next_capability]) {
+                g_strfreev(capabilities);
+                capabilities = NULL;
+                break;
+            }
+            next_capability++;
+        }
     }
     g_variant_unref(capability_variant);
     g_variant_unref(display_capability_variant);
+    g_variant_unref(cpu_capability_variant);
     gint64 observed = g_get_monotonic_time();
     (void)mc_observation_update(service->platform_snapshot,
                                 properties, observed);
@@ -286,6 +310,11 @@ static void refresh_platform_snapshot(struct mc_service *service)
         g_clear_pointer(&service->display_snapshot, g_variant_unref);
         service->display_snapshot = g_variant_ref_sink(display_variant);
         service->display_observed_monotonic_us = observed;
+    }
+    if (cpu_power_variant) {
+        g_clear_pointer(&service->cpu_power_snapshot, g_variant_unref);
+        service->cpu_power_snapshot = g_variant_ref_sink(cpu_power_variant);
+        service->cpu_power_observed_monotonic_us = observed;
     }
 }
 
@@ -772,6 +801,36 @@ static void method_call(GDBusConnection *connection, const gchar *sender,
             g_variant_builder_add(&status, "{sv}", "provider-state",
                                   g_variant_new_string("unavailable"));
         }
+        if (age >= 0)
+            g_variant_builder_add(&status, "{sv}", "snapshot-age-usec",
+                                  g_variant_new_uint64((guint64)age));
+        g_dbus_method_invocation_return_value(invocation,
+            g_variant_new("(@a{sv})", g_variant_builder_end(&status)));
+    } else if (g_strcmp0(method_name, "GetCpuPowerStatus") == 0) {
+        gint64 now = g_get_monotonic_time();
+        gint64 age = service->cpu_power_observed_monotonic_us > 0 &&
+            now >= service->cpu_power_observed_monotonic_us
+            ? now - service->cpu_power_observed_monotonic_us : -1;
+        GVariantBuilder status;
+        g_variant_builder_init(&status, G_VARIANT_TYPE("a{sv}"));
+        gboolean provider_available = FALSE;
+        if (service->cpu_power_snapshot) {
+            (void)g_variant_lookup(service->cpu_power_snapshot,
+                "provider-available", "b", &provider_available);
+            GVariantIter iter;
+            const gchar *key = NULL;
+            GVariant *value = NULL;
+            g_variant_iter_init(&iter, service->cpu_power_snapshot);
+            while (g_variant_iter_next(&iter, "{&sv}", &key, &value)) {
+                g_variant_builder_add(&status, "{sv}", key, value);
+                g_variant_unref(value);
+            }
+        }
+        const gchar *state = !provider_available ? "unavailable"
+            : age < 0 ? "unavailable"
+            : age <= service->snapshot_max_age_us ? "fresh" : "stale";
+        g_variant_builder_add(&status, "{sv}", "provider-state",
+                              g_variant_new_string(state));
         if (age >= 0)
             g_variant_builder_add(&status, "{sv}", "snapshot-age-usec",
                                   g_variant_new_uint64((guint64)age));

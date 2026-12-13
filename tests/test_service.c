@@ -114,6 +114,40 @@ static void teardown_fixture(struct test_fixture *fixture,
             "class/leds/smc::kbd_backlight/brightness", NULL),
         g_build_filename(fixture->sysfs_root,
             "class/leds/smc::kbd_backlight/max_brightness", NULL),
+        g_build_filename(fixture->sysfs_root,
+            "devices/system/cpu/cpufreq/policy0/scaling_cur_freq", NULL),
+        g_build_filename(fixture->sysfs_root,
+            "devices/system/cpu/cpufreq/policy0/scaling_min_freq", NULL),
+        g_build_filename(fixture->sysfs_root,
+            "devices/system/cpu/cpufreq/policy0/scaling_max_freq", NULL),
+        g_build_filename(fixture->sysfs_root,
+            "devices/system/cpu/cpufreq/policy0/scaling_driver", NULL),
+        g_build_filename(fixture->sysfs_root,
+            "devices/system/cpu/cpufreq/policy0/scaling_governor", NULL),
+        g_build_filename(fixture->sysfs_root,
+            "devices/system/cpu/cpufreq/policy0/scaling_available_governors", NULL),
+        g_build_filename(fixture->sysfs_root,
+            "devices/system/cpu/cpufreq/policy0/energy_performance_preference", NULL),
+        g_build_filename(fixture->sysfs_root,
+            "devices/system/cpu/cpufreq/policy0/energy_performance_available_preferences", NULL),
+        g_build_filename(fixture->sysfs_root,
+            "class/powercap/intel-rapl:0/name", NULL),
+        g_build_filename(fixture->sysfs_root,
+            "class/powercap/intel-rapl:0/energy_uj", NULL),
+        g_build_filename(fixture->sysfs_root,
+            "class/powercap/intel-rapl:0/max_energy_range_uj", NULL),
+        g_build_filename(fixture->sysfs_root,
+            "class/powercap/intel-rapl:0/constraint_0_power_limit_uw", NULL),
+        g_build_filename(fixture->sysfs_root,
+            "class/powercap/intel-rapl:0/constraint_0_max_power_uw", NULL),
+        g_build_filename(fixture->sysfs_root,
+            "devices/system/cpu/cpufreq/policy1/scaling_cur_freq", NULL),
+        g_build_filename(fixture->sysfs_root,
+            "class/powercap/amd-rapl:0/name", NULL),
+        g_build_filename(fixture->sysfs_root,
+            "class/powercap/amd-rapl:0/constraint_0_power_limit_uw", NULL),
+        g_build_filename(fixture->sysfs_root,
+            "class/powercap/amd-rapl:0/constraint_0_max_power_uw", NULL),
         g_strdup(fixture->os_release)
     };
     for (guint i = 0; i < G_N_ELEMENTS(paths); i++) {
@@ -310,6 +344,28 @@ static void test_unavailable_providers_are_explicit(
     g_assert_null(g_variant_lookup_value(status, "cpu-temperature", NULL));
     g_variant_unref(status);
     g_variant_unref(reply);
+
+    reply = call_method(fixture, "GetPowerProfileStatus", g_variant_new("()"),
+                        NULL);
+    status = g_variant_get_child_value(reply, 0U);
+    available = TRUE;
+    g_assert_true(g_variant_lookup(status, "provider-available", "b",
+                                   &available));
+    g_assert_false(available);
+    g_variant_unref(status);
+    g_variant_unref(reply);
+
+    reply = call_method(fixture, "GetCpuPowerStatus", g_variant_new("()"),
+                        NULL);
+    status = g_variant_get_child_value(reply, 0U);
+    available = TRUE;
+    g_assert_true(g_variant_lookup(status, "provider-available", "b",
+                                   &available));
+    g_assert_false(available);
+    g_assert_true(g_variant_lookup(status, "provider-state", "&s", &state));
+    g_assert_cmpstr(state, ==, "unavailable");
+    g_variant_unref(status);
+    g_variant_unref(reply);
 }
 
 static void test_upower_parsing(void)
@@ -449,6 +505,127 @@ static void test_power_profile_parsing(void)
     g_assert_null(status);
     g_assert_error(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT);
     g_clear_error(&error);
+}
+
+static void test_cpu_power_sysfs_observations(
+    struct test_fixture *fixture, gconstpointer data)
+{
+    (void)data;
+    mc_service_unregister(fixture->service);
+    fixture->service = NULL;
+    write_fixture_file(fixture->sysfs_root,
+        "devices/system/cpu/cpufreq/policy0/scaling_cur_freq", "1800000\n");
+    write_fixture_file(fixture->sysfs_root,
+        "devices/system/cpu/cpufreq/policy0/scaling_min_freq", "800000\n");
+    write_fixture_file(fixture->sysfs_root,
+        "devices/system/cpu/cpufreq/policy0/scaling_max_freq", "3600000\n");
+    write_fixture_file(fixture->sysfs_root,
+        "devices/system/cpu/cpufreq/policy0/scaling_driver", "intel_pstate\n");
+    write_fixture_file(fixture->sysfs_root,
+        "devices/system/cpu/cpufreq/policy0/scaling_governor", "powersave\n");
+    write_fixture_file(fixture->sysfs_root,
+        "devices/system/cpu/cpufreq/policy0/scaling_available_governors",
+        "performance powersave\n");
+    write_fixture_file(fixture->sysfs_root,
+        "devices/system/cpu/cpufreq/policy0/energy_performance_preference",
+        "balance_performance\n");
+    write_fixture_file(fixture->sysfs_root,
+        "devices/system/cpu/cpufreq/policy0/energy_performance_available_preferences",
+        "performance balance_performance balance_power power\n");
+    write_fixture_file(fixture->sysfs_root,
+        "devices/system/cpu/cpufreq/policy1/scaling_cur_freq", "not-a-number\n");
+    write_fixture_file(fixture->sysfs_root,
+        "class/powercap/intel-rapl:0/name", "package-0\n");
+    write_fixture_file(fixture->sysfs_root,
+        "class/powercap/intel-rapl:0/energy_uj", "1000000\n");
+    write_fixture_file(fixture->sysfs_root,
+        "class/powercap/intel-rapl:0/max_energy_range_uj", "262143328850\n");
+    write_fixture_file(fixture->sysfs_root,
+        "class/powercap/intel-rapl:0/constraint_0_power_limit_uw", "35000000\n");
+    write_fixture_file(fixture->sysfs_root,
+        "class/powercap/intel-rapl:0/constraint_0_max_power_uw", "55000000\n");
+    write_fixture_file(fixture->sysfs_root,
+        "class/powercap/amd-rapl:0/name", "malformed-package\n");
+    write_fixture_file(fixture->sysfs_root,
+        "class/powercap/amd-rapl:0/constraint_0_power_limit_uw", "60000000\n");
+    write_fixture_file(fixture->sysfs_root,
+        "class/powercap/amd-rapl:0/constraint_0_max_power_uw", "50000000\n");
+    const struct mc_service_options options = {
+        .platform_snapshot_max_age_us = 2 * G_USEC_PER_SEC,
+        .platform_refresh_interval_ms = 100U
+    };
+    GError *error = NULL;
+    fixture->service = mc_service_register_with_options(fixture->connection,
+        &fixture->roots, &options, &error);
+    g_assert_no_error(error);
+    g_assert_nonnull(fixture->service);
+    GVariant *reply = call_method(fixture, "GetCpuPowerStatus",
+                                  g_variant_new("()"), &error);
+    g_assert_no_error(error);
+    GVariant *status = g_variant_get_child_value(reply, 0U);
+    gboolean available = FALSE;
+    g_assert_true(g_variant_lookup(status, "provider-available", "b",
+                                   &available));
+    g_assert_true(available);
+    const gchar *state = NULL;
+    g_assert_true(g_variant_lookup(status, "provider-state", "&s", &state));
+    g_assert_cmpstr(state, ==, "fresh");
+    GVariant *policies = g_variant_lookup_value(status, "cpu-policies",
+                                                 G_VARIANT_TYPE("a(sa{sv})"));
+    GVariant *rapl = g_variant_lookup_value(status, "rapl-packages",
+                                             G_VARIANT_TYPE("a(sa{sv})"));
+    g_assert_nonnull(policies);
+    g_assert_nonnull(rapl);
+    g_assert_cmpuint(g_variant_n_children(policies), ==, 1U);
+    g_assert_cmpuint(g_variant_n_children(rapl), ==, 1U);
+    const gchar *id = NULL;
+    GVariant *properties = NULL;
+    g_variant_get_child(policies, 0U, "(&s@a{sv})", &id, &properties);
+    g_assert_cmpstr(id, ==, "cpu-policy:policy0");
+    const gchar *governor = NULL, *preference = NULL;
+    guint64 current = 0U;
+    g_assert_true(g_variant_lookup(properties, "governor", "&s", &governor));
+    g_assert_cmpstr(governor, ==, "powersave");
+    g_assert_true(g_variant_lookup(properties, "energy-preference", "&s",
+                                   &preference));
+    g_assert_cmpstr(preference, ==, "balance_performance");
+    g_assert_true(g_variant_lookup(properties, "driver-reported-current-khz",
+                                   "t", &current));
+    g_assert_cmpuint(current, ==, 1800000U);
+    g_variant_unref(properties);
+    g_variant_get_child(rapl, 0U, "(&s@a{sv})", &id, &properties);
+    g_assert_cmpstr(id, ==, "rapl:intel-rapl:0");
+    gboolean constraints = FALSE;
+    g_assert_true(g_variant_lookup(properties,
+        "power-limit-constraints-present", "b", &constraints));
+    g_assert_true(constraints);
+    g_variant_unref(properties);
+    g_variant_unref(policies);
+    g_variant_unref(rapl);
+    g_variant_unref(status);
+    g_variant_unref(reply);
+
+    reply = call_method(fixture, "GetCapabilities", g_variant_new("()"),
+                        &error);
+    g_assert_no_error(error);
+    GVariant *caps = g_variant_get_child_value(reply, 0U);
+    gboolean has_frequency = FALSE, has_epp = FALSE, has_rapl = FALSE;
+    GVariantIter iter;
+    const gchar *capability = NULL;
+    g_variant_iter_init(&iter, caps);
+    while (g_variant_iter_next(&iter, "&s", &capability)) {
+        if (g_strcmp0(capability, "cpu.frequency-policy-read") == 0)
+            has_frequency = TRUE;
+        if (g_strcmp0(capability, "cpu.energy-preference-read") == 0)
+            has_epp = TRUE;
+        if (g_strcmp0(capability, "cpu.rapl-read") == 0)
+            has_rapl = TRUE;
+    }
+    g_assert_true(has_frequency);
+    g_assert_true(has_epp);
+    g_assert_true(has_rapl);
+    g_variant_unref(caps);
+    g_variant_unref(reply);
 }
 
 static void test_graphics_runtime_safety(struct test_fixture *fixture,
@@ -1534,6 +1711,8 @@ int main(int argc, char **argv)
     g_test_add("/dbus/display-backlight-observations", struct test_fixture,
         NULL, setup_fixture, test_display_backlight_observations,
         teardown_fixture);
+    g_test_add("/dbus/cpu-power-observations", struct test_fixture, NULL,
+        setup_fixture, test_cpu_power_sysfs_observations, teardown_fixture);
     g_test_add("/dbus/malformed-unsupported", struct test_fixture, NULL,
         setup_fixture, test_malformed_and_unsupported_calls, teardown_fixture);
     g_test_add_func("/providers/switcheroo-bounds",

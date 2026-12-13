@@ -20,6 +20,7 @@
 - [x] Expose fresh per-process PRIME launch metadata as capability-discovered observations; distinguish that metadata from observed GPU state and desired policy.
 - [x] Read bounded UPower battery/AC observations and power-profile telemetry from documented read-only D-Bus properties; charge thresholds remain separate work.
 - [x] Discover supported standard power-profiles-daemon profiles and active/degraded state through modern and legacy D-Bus aliases; no policy mutation is performed.
+- [x] Read standard cpufreq governor/frequency/EPP and bounded RAPL package/constraint capabilities without sampling energy counters or writing limits.
 - [x] Read backlight and keyboard-backlight capability/brightness observations from standard kernel sysfs, with bounds and stale-aware D-Bus output.
 - [x] Verify provider absence independently: startup and provider loss do not require macfand, UPower, switcheroo-control, or power-profiles-daemon; stale readings are distinct from fresh capability advertisements.
 
@@ -172,3 +173,14 @@ Read-only C/GLib/GIO service foundation exists on `codex/read-only-service-found
 - Interface types and alias/path compatibility were checked against the [upstream power-profiles-daemon D-Bus reference](https://upower.pages.freedesktop.org/power-profiles-daemon/gdbus-org.freedesktop.UPower.PowerProfiles.html) and [Debian's generated reference](https://freedesktop-team.pages.debian.net/power-profiles-daemon/gdbus-org.freedesktop.UPower.PowerProfiles.html). Capability still means read-back availability only; it does not establish that a profile is safe or supported for direct control.
 - No host power-profile provider was called, no profile was selected, and no power policy changed.
 - Next: finish sanitizer/analyzer qualification, then investigate read-only standard CPU governor/energy-preference/RAPL observations and power-policy ownership conflicts.
+
+## CPU and RAPL readback checkpoint (2026-12-13)
+
+- Added GetCpuPowerStatus with fresh/stale/unavailable state and capability IDs cpu.frequency-policy-read, cpu.energy-preference-read, and cpu.rapl-read. Discovery reads standard cpufreq policy paths and falls back to the cpu0 path when the policy directory is absent.
+- Reports driver-reported frequency and policy min/max kHz, scaling driver/governor and available values, active/available energy preference, and RAPL package name plus presence of an accessible energy counter/range and consistent power-limit constraint metadata. No energy counter is periodically sampled; power-limit values are not exposed.
+- Directory scans are capped at 32 CPU policies and 32 RAPL entries, with 16 RAPL constraints inspected per entry, 4 KiB maximum text attributes, 128-byte identifiers, and bounded numeric fields. Malformed/contradictory values are omitted. The read-only provider does not imply that maccontrold owns CPU or package-power policy.
+- Synthetic tests cover CPU policy/EPP values, RAPL counter range and consistent constraints, malformed policy data, contradictory constraints, and explicit unavailable state. Normal, ASan/UBSan, and GCC -fanalyzer build and service suites pass; provider D-Bus integration remains in the normal/analyzer runs and is skipped under ASan due the documented GLib/GIO worker allocation.
+- Session smoke passed duplicate-name rejection and SIGTERM cleanup; reconnect smoke passed bus loss/recovery and 200 concurrent read requests; disposable system-type bus smoke passed policy loading, API registration, cached display/CPU power methods, bus restart, and shutdown.
+- DESTDIR install staging passed for the binary, API XML, system D-Bus service/policy, systemd unit and sysusers file. Offline systemd verification passed with temporary dbus.service/dbus.socket placeholders; security exposure score remains 2.8 (OK).
+- Host-backed status smoke read only DMI/CPU/kernel/memory identity, DRM runtime state/active-card identity, backlight attributes, CPU cpufreq/EPP attributes, and RAPL range/constraint metadata. It did not sample the energy counter or write a governor, EPP, RAPL constraint, brightness, thermal control, GPU state, or any host power policy.
+- Next: qualify sanitizer/analyzer and the disposable system bus, then investigate standard charge-threshold capability discovery and conflicts with existing CPU/power policy services.
