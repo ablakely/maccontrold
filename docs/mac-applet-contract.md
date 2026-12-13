@@ -15,9 +15,11 @@ The applet composes services as independent providers:
 - macfand owns fan control, thermal policy, sensor freshness and thermal
   history. Fan profile changes and configuration requests go only through its
   validated, authorized D-Bus API.
-- maccontrold owns platform inventory and supported platform policy. The
-  current system API is read-only; unavailable or unsupported actions remain
-  disabled with an explicit explanation.
+- maccontrold owns platform inventory and reports supported platform policy.
+  Its current system API is read-only. Power-profile selection, when available,
+  may use the existing power-profiles-daemon directly so authorization applies
+  to the user client; do not proxy it through maccontrold. Other unavailable or
+  unsupported actions remain disabled with an explicit explanation.
 - The proposed session-display service owns per-session RandR observations.
   Display, Xft, cursor, GTK/Qt and gesture preferences remain user-session
   settings. It is not part of the privileged system daemon yet.

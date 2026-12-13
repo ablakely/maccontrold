@@ -1,4 +1,5 @@
 #include "maccontrold.h"
+#include "power_profile_client.h"
 
 #include <math.h>
 #include <string.h>
@@ -198,17 +199,22 @@ static const gchar *const *select_methods(const gchar *command, gsize *count)
 
 static void usage(const gchar *program)
 {
-    g_printerr("Usage: %s [--json] status|info|gpu|power|battery|display|cpu|diagnostics\n",
-               program);
+    g_printerr("Usage: %s [--json] status|info|gpu|power|battery|display|cpu|diagnostics\n"
+               "       %s [--json] power profile <provider-profile>\n",
+               program, program);
 }
 
 int main(int argc, char **argv)
 {
     gboolean json = FALSE;
     const gchar *command = NULL;
+    const gchar *arguments[2] = {NULL, NULL};
+    gsize argument_count = 0U;
     for (int i = 1; i < argc; i++) {
         if (g_strcmp0(argv[i], "--json") == 0) json = TRUE;
         else if (!command) command = argv[i];
+        else if (argument_count < G_N_ELEMENTS(arguments))
+            arguments[argument_count++] = argv[i];
         else {
             usage(argv[0]);
             return 2;
@@ -218,9 +224,21 @@ int main(int argc, char **argv)
         usage(argv[0]);
         return 2;
     }
+    gboolean set_profile = g_strcmp0(command, "power") == 0 &&
+        argument_count == 2U && g_strcmp0(arguments[0], "profile") == 0;
+    if (argument_count > 0U && !set_profile) {
+        usage(argv[0]);
+        g_printerr("Unexpected argument for read-only command\n");
+        return 2;
+    }
+    if (g_strcmp0(command, "power") == 0 && argument_count == 1U) {
+        usage(argv[0]);
+        return 2;
+    }
     gsize method_count = 0U;
-    const gchar *const *methods = select_methods(command, &method_count);
-    if (!methods) {
+    const gchar *const *methods = set_profile ? NULL :
+        select_methods(command, &method_count);
+    if (!set_profile && !methods) {
         usage(argv[0]);
         g_printerr("Unsupported read-only command: %s\n", command);
         return 2;
@@ -234,6 +252,31 @@ int main(int argc, char **argv)
                    error->message);
         g_clear_error(&error);
         return 1;
+    }
+    if (set_profile) {
+        GVariant *observed = mc_power_profile_set(connection, arguments[1],
+                                                   &error);
+        if (!observed) {
+            g_printerr("Power profile request failed: %s\n",
+                       error ? error->message : "provider returned no result");
+            g_clear_error(&error);
+            g_object_unref(connection);
+            return 1;
+        }
+        const gchar *profile = g_variant_get_string(observed, NULL);
+        if (json) {
+            GString *output = g_string_new(
+                "{\"schema-version\":1,\"operation\":\"power.profile\",\"success\":true,\"observed-profile\":");
+            append_json_string(output, profile);
+            g_string_append(output, "}\n");
+            g_print("%s", output->str);
+            g_string_free(output, TRUE);
+        } else {
+            g_print("Active power profile: %s\n", profile);
+        }
+        g_variant_unref(observed);
+        g_object_unref(connection);
+        return 0;
     }
     struct result *results = g_try_new0(struct result, method_count);
     if (!results) {

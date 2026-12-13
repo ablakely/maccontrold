@@ -18,8 +18,19 @@ executable('maccontrold', 'src/main.c', install: true,
   include_directories: inc, link_with: service_lib,
   dependencies: [glib_dep, gio_dep, gio_unix_dep])
 
-executable('macctl', 'src/macctl.c', install: false,
-  include_directories: inc, dependencies: [glib_dep, gio_dep])
+power_profile_client_lib = static_library('maccontrold-power-profile-client',
+  ['src/power_profile_client.c'], dependencies: [glib_dep, gio_dep],
+  install: false)
+macctl_executable = executable('macctl', 'src/macctl.c', install: false,
+  include_directories: inc, link_with: power_profile_client_lib,
+  dependencies: [glib_dep, gio_dep])
+test_power_profile_client = executable('test-maccontrold-power-profile-client',
+  'tests/test_power_profile_client.c', link_with: power_profile_client_lib,
+  include_directories: include_directories('src'),
+  dependencies: [glib_dep, gio_dep],
+  c_args: ['-DMC_MACCTL_PATH="' + macctl_executable.full_path() + '"'])
+test('power profile client validation and readback', test_power_profile_client,
+  timeout: 20)
 
 test_service = executable('test-maccontrold-service',
   'tests/test_service.c', include_directories: inc, link_with: service_lib,
