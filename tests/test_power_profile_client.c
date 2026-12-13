@@ -313,6 +313,17 @@ static void test_macctl_json_command(Fixture *fixture)
         "\"schema-version\":1,\"operation\":\"power.profile\",\"success\":true"));
     g_assert_nonnull(strstr(stdout_text, "\"observed-profile\":\"balanced\""));
     g_assert_cmpstr(fixture->active, ==, "balanced");
+    g_clear_pointer(&stdout_text, g_free);
+    g_clear_pointer(&stderr_text, g_free);
+
+    gchar *human_argv[] = {MC_MACCTL_PATH, "power", "profile", "balanced", NULL};
+    g_assert_true(g_spawn_sync(NULL, human_argv, environment,
+        G_SPAWN_DEFAULT, NULL, NULL, &stdout_text, &stderr_text,
+        &wait_status, &error));
+    g_assert_no_error(error);
+    g_assert_true(g_spawn_check_wait_status(wait_status, &error));
+    g_assert_no_error(error);
+    g_assert_cmpstr(stdout_text, ==, "Active power profile: balanced\n");
     g_strfreev(environment);
     g_free(stdout_text);
     g_free(stderr_text);
