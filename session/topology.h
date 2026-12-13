@@ -64,6 +64,7 @@ typedef struct {
 
 gboolean mc_topology_validate(const McTopologyInput *input, GError **error);
 gdouble mc_topology_mode_rate_hz(const McTopologyMode *mode);
+gboolean mc_topology_mode_timing_available(const McTopologyMode *mode);
 gboolean mc_topology_reported_dpi(const McTopologyMonitor *monitor,
                                   gdouble *dpi_x, gdouble *dpi_y);
 

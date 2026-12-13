@@ -1,5 +1,13 @@
 # maccontrold roadmap
 
+## Current checkpoint — XRandR probe qualification
+
+- Private Xvfb execution of the real display probe exposed two ABI edge cases missed by the stub fixtures: normal orientation can be reported with a zero/`RR_Rotate_0` mask, and virtual outputs may provide a current mode's dimensions without timing. Both now remain valid observations; mode refresh is explicitly marked unavailable and omitted instead of failing the whole topology or inventing a zero-Hz value.
+- Probe failures now emit a bounded diagnostic on stderr while keeping stdout reserved for the length-framed D-Bus variant. Added synthetic coverage for zero-mask orientation and unavailable/incomplete mode timing, plus `tests/run-xrandr-probe-xvfb.sh` for RandR-enabled and disabled isolated servers.
+- `CCACHE_DISABLE=1 meson compile -C /tmp/maccontrold-build` passed. The complete 16-test Meson suite passed in normal, ASan/UBSan, and GCC analyzer configurations. The optional real-probe Xvfb script passed all three configurations for extension-present topology serialization and extension-absent error behavior. ASan/UBSan was run with `ASAN_OPTIONS=detect_leaks=0` only for the external no-RandR invocation because libXrandr leaves a small extension-query allocation until process exit; the synthetic sanitizer suite itself passed with its normal leak checking.
+- Xvfb is not a physical display, and this only qualifies one RandR 1.5 virtual screen. No active desktop, RandR configuration, host bus/service, or hardware was accessed or changed.
+- Next: exercise X server loss/cancellation through the subprocess boundary and qualify the pre-1.5 CRTC path with real server evidence where a suitable isolated X server is available; keep the packaged session daemon disabled until its lifecycle and installation boundary are reviewed.
+
 ## Current checkpoint — provider-owned profile authorization
 
 - Updated build-tree `macctl power profile` to set D-Bus `ALLOW_INTERACTIVE_AUTHORIZATION` on the standard provider `Properties.Set` request, while retaining no-auto-start behavior, the original unprivileged caller, input/advertisement validation, bounded calls and readback verification. maccontrold still does not proxy this action.

@@ -26,8 +26,13 @@ static void add_mode_properties(GVariantBuilder *properties,
                           g_variant_new_uint32(mode->width));
     g_variant_builder_add(properties, "{sv}", "height",
                           g_variant_new_uint32(mode->height));
-    g_variant_builder_add(properties, "{sv}", "refresh-hz",
-                          g_variant_new_double(mc_topology_mode_rate_hz(mode)));
+    gboolean timing_available = mc_topology_mode_timing_available(mode);
+    g_variant_builder_add(properties, "{sv}", "refresh-available",
+                          g_variant_new_boolean(timing_available));
+    if (timing_available)
+        g_variant_builder_add(properties, "{sv}", "refresh-hz",
+                              g_variant_new_double(
+                                  mc_topology_mode_rate_hz(mode)));
 }
 
 GVariant *mc_topology_to_variant(const McTopologyInput *topology,

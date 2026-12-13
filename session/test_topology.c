@@ -84,6 +84,13 @@ static void test_reject_bad_geometry_and_rates(void)
     assert_invalid(&input);
     bad = (McTopologyMode){"zero", 100, 100, 0, 100, 100};
     assert_invalid(&input);
+    bad = (McTopologyMode){"timing-unavailable", 100, 100, 0, 0, 0};
+    input = (McTopologyInput){NULL, 0, NULL, 0, &bad, 1, NULL, 0, 0, 0};
+    GError *error = NULL;
+    g_assert_true(mc_topology_validate(&input, &error));
+    g_assert_no_error(error);
+    g_assert_false(mc_topology_mode_timing_available(&bad));
+    g_assert_cmpfloat(mc_topology_mode_rate_hz(&bad), ==, 0.0);
 }
 
 static void test_reject_dangling_topology_references(void)

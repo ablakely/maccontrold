@@ -95,6 +95,42 @@ static void test_identifier_limit(void)
     g_clear_error(&error);
 }
 
+static void test_unavailable_mode_refresh_is_explicit(void)
+{
+    const McTopologyOutput output = {
+        "screen", 1, 0, TRUE, "1440x900", NULL, NULL
+    };
+    const McTopologyMode mode = {"1440x900", 1440, 900, 0, 0, 0};
+    const McTopologyInput input = {NULL, 0, &output, 1, &mode, 1,
+                                   NULL, 0, 1, 5};
+    GError *error = NULL;
+    GVariant *snapshot = mc_topology_to_variant(&input, &error);
+    g_assert_no_error(error);
+    g_assert_nonnull(snapshot);
+    GVariant *outputs = g_variant_lookup_value(snapshot, "outputs",
+        G_VARIANT_TYPE("a(sa{sv})"));
+    GVariant *output_tuple = g_variant_get_child_value(outputs, 0);
+    GVariant *properties = g_variant_get_child_value(output_tuple, 1);
+    GVariant *modes = g_variant_lookup_value(properties, "modes",
+        G_VARIANT_TYPE("a(sa{sv})"));
+    GVariant *mode_tuple = g_variant_get_child_value(modes, 0);
+    GVariant *mode_properties = g_variant_get_child_value(mode_tuple, 1);
+    GVariant *available = g_variant_lookup_value(mode_properties,
+        "refresh-available", G_VARIANT_TYPE_BOOLEAN);
+    g_assert_nonnull(available);
+    g_assert_false(g_variant_get_boolean(available));
+    g_assert_null(g_variant_lookup_value(mode_properties, "refresh-hz",
+                                         G_VARIANT_TYPE_DOUBLE));
+    g_variant_unref(available);
+    g_variant_unref(mode_properties);
+    g_variant_unref(mode_tuple);
+    g_variant_unref(modes);
+    g_variant_unref(properties);
+    g_variant_unref(output_tuple);
+    g_variant_unref(outputs);
+    g_variant_unref(snapshot);
+}
+
 static void test_encoded_response_limit(void)
 {
     McTopologyOutput outputs[MC_TOPOLOGY_MAX_OUTPUTS];
@@ -124,6 +160,8 @@ int main(int argc, char **argv)
     g_test_init(&argc, &argv, NULL);
     g_test_add_func("/topology-variant/typed-snapshot", test_typed_snapshot_and_geometry);
     g_test_add_func("/topology-variant/identifier-bound", test_identifier_limit);
+    g_test_add_func("/topology-variant/unknown-mode-refresh",
+                    test_unavailable_mode_refresh_is_explicit);
     g_test_add_func("/topology-variant/response-bound", test_encoded_response_limit);
     return g_test_run();
 }

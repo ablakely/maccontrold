@@ -98,11 +98,14 @@ static const gchar *find_output_name(const McXrandrSnapshot *snapshot,
 
 static guint rotation_degrees(Rotation rotation)
 {
+    /* Some X servers report the unrotated CRTC with no rotation bit set. */
+    if (rotation == 0) return 0U;
     if (rotation & ~(RR_Rotate_0 | RR_Rotate_90 | RR_Rotate_180 |
                      RR_Rotate_270 | RR_Reflect_X | RR_Reflect_Y))
         return G_MAXUINT;
     switch (rotation & (RR_Rotate_0 | RR_Rotate_90 |
                         RR_Rotate_180 | RR_Rotate_270)) {
+    case RR_Rotate_0: return 0U;
     case RR_Rotate_90: return 90U;
     case RR_Rotate_180: return 180U;
     case RR_Rotate_270: return 270U;

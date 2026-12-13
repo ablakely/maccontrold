@@ -11,6 +11,8 @@ static gboolean oversized_resources;
 static gboolean malformed_mode_timing;
 static gboolean dangling_monitor_output;
 static gboolean invalid_transform;
+static gboolean zero_rotation;
+static gboolean explicit_zero_rotation;
 static gboolean nonidentity_crtc_transform;
 static const gchar *resource_manager_string = "Xft.dpi: 144.0\n";
 
@@ -105,7 +107,8 @@ XRRCrtcInfo *XRRGetCrtcInfo(Display *display,
     info->width = 1080;
     info->height = 1920;
     info->mode = 10;
-    info->rotation = invalid_transform
+    info->rotation = zero_rotation ? 0 : explicit_zero_rotation
+        ? RR_Rotate_0 : invalid_transform
         ? RR_Rotate_0 | RR_Rotate_90 : RR_Rotate_90 | RR_Reflect_X;
     info->noutput = 1;
     info->outputs = g_new(RROutput, 1);
@@ -261,6 +264,32 @@ static void test_pre_15_crtc_fallback(void)
     mc_xrandr_snapshot_free(snapshot);
 }
 
+static void test_unrotated_zero_mask(void)
+{
+    server_major = 1;
+    server_minor = 5;
+    extension_available = TRUE;
+    invalid_transform = FALSE;
+    zero_rotation = TRUE;
+    GError *error = NULL;
+    McXrandrSnapshot *snapshot = mc_xrandr_snapshot_new(
+        (Display *)(guintptr)1U, 99U, &error);
+    g_assert_no_error(error);
+    g_assert_nonnull(snapshot);
+    const McTopologyInput *topology = mc_xrandr_snapshot_get_topology(snapshot);
+    g_assert_cmpuint(topology->monitors[0].rotation_degrees, ==, 0U);
+    mc_xrandr_snapshot_free(snapshot);
+    zero_rotation = FALSE;
+    explicit_zero_rotation = TRUE;
+    snapshot = mc_xrandr_snapshot_new((Display *)(guintptr)1U, 99U, &error);
+    g_assert_no_error(error);
+    g_assert_nonnull(snapshot);
+    topology = mc_xrandr_snapshot_get_topology(snapshot);
+    g_assert_cmpuint(topology->monitors[0].rotation_degrees, ==, 0U);
+    mc_xrandr_snapshot_free(snapshot);
+    explicit_zero_rotation = FALSE;
+}
+
 static void test_unavailable_extension_and_oversize(void)
 {
     GError *error = NULL;
@@ -334,6 +363,7 @@ int main(int argc, char **argv)
     g_test_add_func("/xrandr/randr15-snapshot", test_randr15_snapshot);
     g_test_add_func("/xrandr/nonidentity-transform", test_nonidentity_output_transform_is_reported);
     g_test_add_func("/xrandr/pre15-crtc-fallback", test_pre_15_crtc_fallback);
+    g_test_add_func("/xrandr/unrotated-zero-mask", test_unrotated_zero_mask);
     g_test_add_func("/xrandr/unavailable-bounds", test_unavailable_extension_and_oversize);
     g_test_add_func("/xrandr/malformed-data", test_reject_malformed_snapshot_data);
     g_test_add_func("/xrandr/global-xft-dpi", test_parse_global_xft_dpi);

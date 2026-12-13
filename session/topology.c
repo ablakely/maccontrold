@@ -35,6 +35,11 @@ gdouble mc_topology_mode_rate_hz(const McTopologyMode *mode)
            ((gdouble)mode->h_total * (gdouble)mode->v_total);
 }
 
+gboolean mc_topology_mode_timing_available(const McTopologyMode *mode)
+{
+    return mode && mode->dot_clock_hz && mode->h_total && mode->v_total;
+}
+
 gboolean mc_topology_reported_dpi(const McTopologyMonitor *monitor,
                                   gdouble *dpi_x, gdouble *dpi_y)
 {
@@ -150,9 +155,12 @@ gboolean mc_topology_validate(const McTopologyInput *input, GError **error)
     for (gsize i = 0; i < input->mode_count; i++) {
         const McTopologyMode *m = &input->modes[i];
         if (!valid_name(m->name) || !m->width || !m->height ||
-            !m->dot_clock_hz || !m->h_total || !m->v_total ||
             m->width > G_MAXINT || m->height > G_MAXINT)
             return fail(error, "Mode has invalid dimensions or timing");
+        gboolean any_timing = m->dot_clock_hz || m->h_total || m->v_total;
+        if (any_timing && !mc_topology_mode_timing_available(m))
+            return fail(error, "Mode has incomplete timing data");
+        if (!any_timing) continue;
         gdouble rate = mc_topology_mode_rate_hz(m);
         if (!isfinite(rate) || rate < 1.0 || rate > 1000.0)
             return fail(error, "Mode refresh rate is outside supported bounds");

@@ -12,11 +12,16 @@ int main(void)
         DefaultRootWindow(display), &error);
     XCloseDisplay(display);
     if (!result) {
+        g_printerr("maccontrold-session-display-probe: %s\n",
+                   error ? error->message : "display snapshot failed");
         g_clear_error(&error);
         return 3;
     }
     gboolean ok = mc_session_probe_write_result(result, STDOUT_FILENO, &error);
     g_variant_unref(result);
+    if (!ok)
+        g_printerr("maccontrold-session-display-probe: %s\n",
+                   error ? error->message : "unable to write snapshot");
     g_clear_error(&error);
     return ok ? 0 : 4;
 }
