@@ -2,6 +2,9 @@
 #include "session_identity_policy.h"
 #include "session_probe.h"
 #include "session_supervisor.h"
+#ifdef MC_HAVE_XCB_RANDR
+#include "randr_events.h"
+#endif
 
 #include <gio/gio.h>
 #include <glib-unix.h>
@@ -37,6 +40,15 @@ static gboolean refresh_display(gpointer data)
         mc_session_display_pipeline_invalidate(app->pipeline);
     return G_SOURCE_CONTINUE;
 }
+
+#ifdef MC_HAVE_XCB_RANDR
+static void randr_changed(gpointer data)
+{
+    SessionApp *app = data;
+    if (app->bus_online)
+        mc_session_display_pipeline_invalidate(app->pipeline);
+}
+#endif
 
 static gboolean current_session_identity(gchar **session_id, GError **error)
 {
@@ -109,10 +121,22 @@ int main(void)
     guint term_source = g_unix_signal_add(SIGTERM, stop_loop, loop);
     guint int_source = g_unix_signal_add(SIGINT, stop_loop, loop);
     guint refresh_source = g_timeout_add_seconds(2U, refresh_display, &app);
+#ifdef MC_HAVE_XCB_RANDR
+    McSessionRandrEvents *randr_events = mc_session_randr_events_new(
+        g_getenv("DISPLAY"), NULL, randr_changed, &app, NULL, &error);
+    if (!randr_events) {
+        g_warning("RandR change events unavailable; periodic refresh remains active: %s",
+                  error ? error->message : "unknown error");
+        g_clear_error(&error);
+    }
+#endif
     g_main_loop_run(loop);
     if (term_source) g_source_remove(term_source);
     if (int_source) g_source_remove(int_source);
     if (refresh_source) g_source_remove(refresh_source);
+#ifdef MC_HAVE_XCB_RANDR
+    mc_session_randr_events_free(randr_events);
+#endif
     mc_session_display_pipeline_set_service(pipeline, NULL);
     mc_session_supervisor_free(supervisor);
     mc_session_display_pipeline_free(pipeline);

@@ -105,6 +105,20 @@ test_session_display_pipeline = executable(
 test('session display cache pipeline', test_session_display_pipeline,
   timeout: 20)
 
+xcb_randr_dep = dependency('xcb-randr', required: false)
+if xcb_randr_dep.found()
+  xcb_dep = dependency('xcb', required: true)
+  session_randr_events_lib = static_library('maccontrold-session-randr-events',
+    ['randr_events.c'], include_directories: include_directories('.'),
+    dependencies: [glib_dep, gio_dep, gio_unix_dep, xcb_dep, xcb_randr_dep],
+    install: false)
+  test_randr_events = executable('test-maccontrold-session-randr-events',
+    'test_randr_events.c', include_directories: include_directories('.'),
+    link_with: session_randr_events_lib,
+    dependencies: [glib_dep, gio_dep, gio_unix_dep, xcb_dep, xcb_randr_dep])
+  test('session RandR event classification', test_randr_events, timeout: 10)
+endif
+
 xrandr_dep = dependency('xrandr', required: false)
 if xrandr_dep.found()
   x11_dep = dependency('x11', required: true)
@@ -128,16 +142,24 @@ if xrandr_dep.found()
     build_by_default: true)
   systemd_dep = dependency('libsystemd', required: false)
   if systemd_dep.found()
+    session_executable_links = [session_display_pipeline_lib,
+      session_supervisor_lib, session_service_lib, query_controller_lib,
+      session_worker_lib, session_probe_lib, session_identity_policy_lib,
+      session_identity_lib]
+    session_executable_deps = [glib_dep, gio_dep, gio_unix_dep, systemd_dep]
+    session_executable_args = ['-DMC_SESSION_DISPLAY_PROBE_PATH="' +
+      join_paths(get_option('prefix'), get_option('libexecdir'),
+                 'maccontrold-session-display-probe') + '"']
+    if xcb_randr_dep.found()
+      session_executable_links += [session_randr_events_lib]
+      session_executable_deps += [xcb_dep, xcb_randr_dep]
+      session_executable_args += ['-DMC_HAVE_XCB_RANDR=1']
+    endif
     executable('maccontrold-session', 'session_main.c',
       include_directories: include_directories('.'),
-      link_with: [session_display_pipeline_lib, session_supervisor_lib,
-                  session_service_lib, query_controller_lib,
-                  session_worker_lib, session_probe_lib,
-                  session_identity_policy_lib, session_identity_lib],
-      dependencies: [glib_dep, gio_dep, gio_unix_dep, systemd_dep],
-      c_args: ['-DMC_SESSION_DISPLAY_PROBE_PATH="' +
-        join_paths(get_option('prefix'), get_option('libexecdir'),
-                   'maccontrold-session-display-probe') + '"'], install: false,
+      link_with: session_executable_links,
+      dependencies: session_executable_deps,
+      c_args: session_executable_args, install: false,
       build_by_default: true)
   endif
   test_probe_child = executable('test-maccontrold-session-probe-child',

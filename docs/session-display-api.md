@@ -1,9 +1,10 @@
 # MacControl session display API
 
 Status: API contract, isolated read-only GDBus module, worker/cache pipeline,
-logind identity gate, and prospective session daemon executable. The daemon
-and disposable Xlib probe build but are not installed or run. There is no
-XRandR event subscription, display mutation, i3 integration, or host deployment.
+logind identity gate, optional XCB RandR event watcher, and prospective session
+daemon executable. The daemon and disposable Xlib probe build but are not
+installed or run. Display mutation, i3 integration, and host deployment are
+not implemented.
 
 ## Ownership and trust boundary
 
@@ -123,14 +124,22 @@ Private subprocess fixtures cover valid framing, nonzero exit, oversized,
 truncated, malformed and trailing data, plus cancellation that kills a stalled
 helper. No live X server was opened. The probe executable itself still needs
 isolated Xvfb qualification for display connect, RandR absence, server loss and
-restart before deployment. XCB RandR remains an alternative if a persistent
-provider process becomes preferable.
+restart before deployment.
+
+An optional XCB RandR watcher uses a separate connection in the session process
+to subscribe to screen, CRTC, output and output-property changes. Its fd source
+only drains the event queue and invalidates the cache pipeline; it never reads
+topology or changes display state. XCB connection loss removes the event source
+without terminating the service, while a two-second polling fallback remains
+active. The session executable is built with this watcher only when
+`xcb-randr` is available. Synthetic tests cover event-type filtering, but the
+actual event subscription and server-restart behavior still need Xvfb.
 
 ## Bounds and lifecycle
 
 - At most 16 RandR monitors, 64 outputs, 16 providers, and 128 modes per output are returned. Over-limit results fail explicitly instead of truncating silently.
 - Names, IDs, model strings, and connector labels are at most 128 UTF-8 bytes each; malformed or overlong server values are omitted with provider diagnostics.
-- Initial XRandR queries are bounded to two seconds. Until a RandR event source is qualified, the build-only session process polls every two seconds through the debounce/worker pipeline and exposes observations as fresh for at most five seconds. Polling never runs synchronously in the bus method path. The next implementation step should replace polling with bounded RandR event invalidation while retaining a slower recovery poll.
+- Initial XRandR queries are bounded to two seconds. The build-only session process polls every two seconds through the debounce/worker pipeline and also invalidates on XCB RandR events when available. Observations are fresh for at most five seconds. Polling and event callbacks never query topology synchronously in the bus method path.
 - Responses remain below 1 MiB and no deeper than 16 nested D-Bus containers. The daemon rejects malformed provider values and reports source error/age without returning stale data as fresh.
 - Disconnect or display-server shutdown marks the provider unavailable. Reconnection revalidates the X display and queries a new snapshot. Never reopen another session's display using credentials copied from a client.
 
