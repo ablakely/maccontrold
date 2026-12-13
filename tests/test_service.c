@@ -1,0 +1,367 @@
+#include "maccontrold.h"
+
+#include <glib/gstdio.h>
+#include <string.h>
+
+struct test_fixture {
+    GTestDBus *bus;
+    GDBusConnection *connection;
+    struct mc_platform_roots roots;
+    struct mc_service *service;
+    gchar *directory;
+    gchar *sysfs_root;
+    gchar *proc_root;
+    gchar *os_release;
+};
+
+static void write_fixture_file(const gchar *root, const gchar *relative,
+                               const gchar *contents)
+{
+    gchar *path = g_build_filename(root, relative, NULL);
+    gchar *parent = g_path_get_dirname(path);
+    g_assert_cmpint(g_mkdir_with_parents(parent, 0700), ==, 0);
+    g_assert_true(g_file_set_contents(path, contents, -1, NULL));
+    g_free(parent);
+    g_free(path);
+}
+
+static void setup_fixture(struct test_fixture *fixture, gconstpointer data)
+{
+    (void)data;
+    GError *error = NULL;
+    fixture->bus = g_test_dbus_new(G_TEST_DBUS_NONE);
+    g_test_dbus_up(fixture->bus);
+    fixture->connection = g_dbus_connection_new_for_address_sync(
+        g_test_dbus_get_bus_address(fixture->bus),
+        G_DBUS_CONNECTION_FLAGS_AUTHENTICATION_CLIENT |
+        G_DBUS_CONNECTION_FLAGS_MESSAGE_BUS_CONNECTION,
+        NULL, NULL, &error);
+    g_assert_no_error(error);
+    g_assert_nonnull(fixture->connection);
+
+    fixture->directory = g_dir_make_tmp("maccontrold-test-XXXXXX", &error);
+    g_assert_no_error(error);
+    fixture->sysfs_root = g_build_filename(fixture->directory, "sys", NULL);
+    fixture->proc_root = g_build_filename(fixture->directory, "proc", NULL);
+    fixture->os_release = g_build_filename(fixture->directory,
+                                            "os-release", NULL);
+    fixture->roots = (struct mc_platform_roots){
+        .sysfs_root = fixture->sysfs_root,
+        .proc_root = fixture->proc_root,
+        .os_release_path = fixture->os_release
+    };
+    write_fixture_file(fixture->sysfs_root, "class/dmi/id/sys_vendor",
+                       "Apple Inc.\n");
+    write_fixture_file(fixture->sysfs_root, "class/dmi/id/product_name",
+                       "MacBookPro11,5\n");
+    write_fixture_file(fixture->sysfs_root,
+                       "devices/system/cpu/present", "0-7\n");
+    write_fixture_file(fixture->proc_root, "sys/kernel/osrelease",
+                       "6.18.synthetic\n");
+    write_fixture_file(fixture->proc_root, "meminfo",
+                       "MemTotal:       16384000 kB\nMemFree: 1 kB\n");
+    g_assert_true(g_file_set_contents(fixture->os_release,
+        "NAME=\"Synthetic Linux\"\nID=fixture\n", -1, NULL));
+
+    fixture->service = mc_service_register(fixture->connection,
+                                            &fixture->roots, &error);
+    g_assert_no_error(error);
+    g_assert_nonnull(fixture->service);
+}
+
+static void teardown_fixture(struct test_fixture *fixture,
+                             gconstpointer data)
+{
+    (void)data;
+    mc_service_unregister(fixture->service);
+    fixture->service = NULL;
+    if (fixture->connection) {
+        (void)g_dbus_connection_close_sync(fixture->connection, NULL, NULL);
+        g_clear_object(&fixture->connection);
+    }
+    g_test_dbus_down(fixture->bus);
+    g_clear_object(&fixture->bus);
+
+    gchar *paths[] = {
+        g_build_filename(fixture->sysfs_root, "class/dmi/id/sys_vendor", NULL),
+        g_build_filename(fixture->sysfs_root, "class/dmi/id/product_name", NULL),
+        g_build_filename(fixture->sysfs_root, "devices/system/cpu/present", NULL),
+        g_build_filename(fixture->proc_root, "sys/kernel/osrelease", NULL),
+        g_build_filename(fixture->proc_root, "meminfo", NULL),
+        g_strdup(fixture->os_release)
+    };
+    for (guint i = 0; i < G_N_ELEMENTS(paths); i++) {
+        (void)g_unlink(paths[i]);
+        gchar *parent = g_path_get_dirname(paths[i]);
+        while (g_strcmp0(parent, fixture->directory) != 0 &&
+               g_str_has_prefix(parent, fixture->directory)) {
+            (void)g_rmdir(parent);
+            gchar *next = g_path_get_dirname(parent);
+            g_free(parent);
+            parent = next;
+        }
+        g_free(parent);
+        g_free(paths[i]);
+    }
+    (void)g_rmdir(fixture->sysfs_root);
+    (void)g_rmdir(fixture->proc_root);
+    (void)g_rmdir(fixture->directory);
+    g_free(fixture->sysfs_root);
+    g_free(fixture->proc_root);
+    g_free(fixture->os_release);
+    g_free(fixture->directory);
+}
+
+struct method_call_state {
+    GMainLoop *loop;
+    GVariant *reply;
+    GError *error;
+};
+
+static void method_call_done(GObject *source, GAsyncResult *result,
+                             gpointer user_data)
+{
+    struct method_call_state *state = user_data;
+    state->reply = g_dbus_connection_call_finish(G_DBUS_CONNECTION(source),
+                                                 result, &state->error);
+    g_main_loop_quit(state->loop);
+}
+
+static GVariant *call_method(struct test_fixture *fixture, const gchar *method,
+                             GVariant *parameters, GError **error)
+{
+    struct method_call_state state = {
+        .loop = g_main_loop_new(NULL, FALSE)
+    };
+    g_dbus_connection_call(fixture->connection,
+        g_dbus_connection_get_unique_name(fixture->connection),
+        MACCONTROLD_OBJECT_PATH, MACCONTROLD_INTERFACE, method, parameters,
+        NULL, G_DBUS_CALL_FLAGS_NONE, 3000, NULL, method_call_done, &state);
+    g_main_loop_run(state.loop);
+    g_main_loop_unref(state.loop);
+    if (state.error && error) g_propagate_error(error, state.error);
+    else g_clear_error(&state.error);
+    return state.reply;
+}
+
+static void test_version_signature(struct test_fixture *fixture,
+                                   gconstpointer data)
+{
+    (void)data;
+    GVariant *reply = call_method(fixture, "GetVersion",
+                                   g_variant_new("()"), NULL);
+    g_assert_nonnull(reply);
+    g_assert_true(g_variant_is_of_type(reply, G_VARIANT_TYPE("(ss)")));
+    const gchar *version = NULL;
+    const gchar *api_major = NULL;
+    g_variant_get(reply, "(&s&s)", &version, &api_major);
+    g_assert_cmpstr(version, ==, MACCONTROLD_VERSION);
+    g_assert_cmpstr(api_major, ==, MACCONTROLD_API_MAJOR);
+    g_variant_unref(reply);
+}
+
+static void test_platform_and_capabilities(struct test_fixture *fixture,
+                                           gconstpointer data)
+{
+    (void)data;
+    GVariant *reply = call_method(fixture, "GetPlatform",
+                                   g_variant_new("()"), NULL);
+    g_assert_true(g_variant_is_of_type(reply, G_VARIANT_TYPE("(a{sv})")));
+    GVariant *properties = g_variant_get_child_value(reply, 0);
+    const gchar *product = NULL;
+    g_assert_true(g_variant_lookup(properties, "product-name", "&s", &product));
+    g_assert_cmpstr(product, ==, "MacBookPro11,5");
+    const gchar *kernel = NULL;
+    g_assert_true(g_variant_lookup(properties, "kernel-release", "&s", &kernel));
+    g_assert_cmpstr(kernel, ==, "6.18.synthetic");
+    guint64 memory = 0U;
+    g_assert_true(g_variant_lookup(properties, "memory-total-kib", "t", &memory));
+    g_assert_cmpuint(memory, ==, 16384000U);
+    const gchar *os_name = NULL;
+    g_assert_true(g_variant_lookup(properties, "os-name", "&s", &os_name));
+    g_assert_cmpstr(os_name, ==, "Synthetic Linux");
+    g_variant_unref(properties);
+    g_variant_unref(reply);
+
+    reply = call_method(fixture, "GetCapabilities", g_variant_new("()"), NULL);
+    GVariant *capabilities = g_variant_get_child_value(reply, 0);
+    g_assert_true(g_variant_is_of_type(capabilities, G_VARIANT_TYPE("as")));
+    gboolean found_dmi = FALSE;
+    GVariantIter iter;
+    const gchar *item = NULL;
+    g_variant_iter_init(&iter, capabilities);
+    while (g_variant_iter_next(&iter, "&s", &item))
+        if (g_strcmp0(item, "platform.dmi") == 0) found_dmi = TRUE;
+    g_assert_true(found_dmi);
+    g_variant_unref(capabilities);
+    g_variant_unref(reply);
+}
+
+static void test_unavailable_providers_are_explicit(
+    struct test_fixture *fixture, gconstpointer data)
+{
+    (void)data;
+    GVariant *reply = call_method(fixture, "GetGraphicsDevices",
+                                   g_variant_new("()"), NULL);
+    g_assert_true(g_variant_is_of_type(reply,
+                                       G_VARIANT_TYPE("(a(sa{sv}))")));
+    GVariant *devices = g_variant_get_child_value(reply, 0);
+    g_assert_cmpuint(g_variant_n_children(devices), ==, 0U);
+    g_variant_unref(devices);
+    g_variant_unref(reply);
+
+    reply = call_method(fixture, "GetPowerStatus", g_variant_new("()"), NULL);
+    GVariant *status = g_variant_get_child_value(reply, 0);
+    gboolean available = TRUE;
+    g_assert_true(g_variant_lookup(status, "provider-available", "b",
+                                   &available));
+    g_assert_false(available);
+    const gchar *state = NULL;
+    g_assert_true(g_variant_lookup(status, "provider-state", "&s", &state));
+    g_assert_cmpstr(state, ==, "unavailable");
+    g_assert_null(g_variant_lookup_value(status, "cpu-temperature", NULL));
+    g_variant_unref(status);
+    g_variant_unref(reply);
+}
+
+static void test_malformed_and_unsupported_calls(
+    struct test_fixture *fixture, gconstpointer data)
+{
+    (void)data;
+    GError *error = NULL;
+    GVariant *reply = call_method(fixture, "GetVersion",
+                                  g_variant_new("(s)", "bad"), &error);
+    g_assert_null(reply);
+    g_assert_error(error, G_DBUS_ERROR, G_DBUS_ERROR_INVALID_ARGS);
+    g_clear_error(&error);
+    reply = call_method(fixture, "SetGraphicsPolicy",
+                        g_variant_new("(s)", "hybrid"), &error);
+    g_assert_null(reply);
+    g_assert_error(error, G_DBUS_ERROR, G_DBUS_ERROR_UNKNOWN_METHOD);
+    g_clear_error(&error);
+}
+
+static void test_duplicate_object_registration(struct test_fixture *fixture,
+                                               gconstpointer data)
+{
+    (void)data;
+    GError *error = NULL;
+    struct mc_service *second = mc_service_register(fixture->connection,
+                                                     &fixture->roots, &error);
+    g_assert_null(second);
+    g_assert_nonnull(error);
+    g_clear_error(&error);
+}
+
+static void test_missing_platform_data(struct test_fixture *fixture,
+                                      gconstpointer data)
+{
+    (void)data;
+    gchar *product = g_build_filename(fixture->sysfs_root,
+        "class/dmi/id/product_name", NULL);
+    g_assert_cmpint(g_unlink(product), ==, 0);
+    g_free(product);
+    GVariant *reply = call_method(fixture, "GetPlatform", g_variant_new("()"),
+                                   NULL);
+    GVariant *properties = g_variant_get_child_value(reply, 0);
+    g_assert_null(g_variant_lookup_value(properties, "product-name", NULL));
+    g_variant_unref(properties);
+    g_variant_unref(reply);
+
+    GVariant *caps_reply = call_method(fixture, "GetCapabilities",
+                                       g_variant_new("()"), NULL);
+    GVariant *caps = g_variant_get_child_value(caps_reply, 0);
+    gboolean found = FALSE;
+    GVariantIter iter;
+    const gchar *item = NULL;
+    g_variant_iter_init(&iter, caps);
+    while (g_variant_iter_next(&iter, "&s", &item))
+        if (g_strcmp0(item, "platform.dmi") == 0) found = TRUE;
+    /* sys_vendor remains present, so the DMI group remains available. */
+    g_assert_true(found);
+    g_variant_unref(caps);
+    g_variant_unref(caps_reply);
+}
+
+static void test_bounded_malformed_platform_file(
+    struct test_fixture *fixture, gconstpointer data)
+{
+    (void)data;
+    gchar *path = g_build_filename(fixture->sysfs_root,
+        "class/dmi/id/product_name", NULL);
+    gchar oversized[4098];
+    memset(oversized, 'X', sizeof(oversized) - 1U);
+    oversized[sizeof(oversized) - 1U] = '\0';
+    g_assert_true(g_file_set_contents(path, oversized,
+        (gssize)(sizeof(oversized) - 1U), NULL));
+    GVariant *reply = call_method(fixture, "GetPlatform", g_variant_new("()"),
+                                   NULL);
+    GVariant *properties = g_variant_get_child_value(reply, 0);
+    g_assert_null(g_variant_lookup_value(properties, "product-name", NULL));
+    g_variant_unref(properties);
+    g_variant_unref(reply);
+
+    const gchar invalid_utf8[] = {(gchar)0xff, '\n'};
+    g_assert_true(g_file_set_contents(path, invalid_utf8,
+                                      sizeof(invalid_utf8), NULL));
+    reply = call_method(fixture, "GetPlatform", g_variant_new("()"), NULL);
+    properties = g_variant_get_child_value(reply, 0);
+    g_assert_null(g_variant_lookup_value(properties, "product-name", NULL));
+    g_variant_unref(properties);
+    g_variant_unref(reply);
+    g_free(path);
+}
+
+static void test_introspection_xml_matches_api(struct test_fixture *fixture,
+                                                gconstpointer data)
+{
+    (void)fixture;
+    (void)data;
+    gchar *path = g_build_filename(MC_SOURCE_DIR, "data",
+        "org.maccontrol.Maccontrold1.xml", NULL);
+    gchar *file_xml = NULL;
+    gsize file_length = 0U;
+    GError *error = NULL;
+    g_assert_true(g_file_get_contents(path, &file_xml, &file_length, &error));
+    g_assert_no_error(error);
+    GDBusNodeInfo *file_info = g_dbus_node_info_new_for_xml(file_xml, &error);
+    g_assert_no_error(error);
+    GDBusNodeInfo *runtime_info = g_dbus_node_info_new_for_xml(
+        mc_service_introspection_xml(), &error);
+    g_assert_no_error(error);
+    GString *file_normalized = g_string_new(NULL);
+    GString *runtime_normalized = g_string_new(NULL);
+    g_dbus_node_info_generate_xml(file_info, 0U, file_normalized);
+    g_dbus_node_info_generate_xml(runtime_info, 0U, runtime_normalized);
+    g_assert_cmpstr(file_normalized->str, ==, runtime_normalized->str);
+    g_string_free(file_normalized, TRUE);
+    g_string_free(runtime_normalized, TRUE);
+    g_dbus_node_info_unref(file_info);
+    g_dbus_node_info_unref(runtime_info);
+    g_free(file_xml);
+    g_free(path);
+    (void)file_length;
+}
+
+int main(int argc, char **argv)
+{
+    g_test_init(&argc, &argv, NULL);
+    g_test_add("/dbus/version-signature", struct test_fixture, NULL,
+        setup_fixture, test_version_signature, teardown_fixture);
+    g_test_add("/dbus/platform-capabilities", struct test_fixture, NULL,
+        setup_fixture, test_platform_and_capabilities, teardown_fixture);
+    g_test_add("/dbus/unavailable-providers", struct test_fixture, NULL,
+        setup_fixture, test_unavailable_providers_are_explicit,
+        teardown_fixture);
+    g_test_add("/dbus/malformed-unsupported", struct test_fixture, NULL,
+        setup_fixture, test_malformed_and_unsupported_calls, teardown_fixture);
+    g_test_add("/dbus/duplicate-object", struct test_fixture, NULL,
+        setup_fixture, test_duplicate_object_registration, teardown_fixture);
+    g_test_add("/platform/missing-data", struct test_fixture, NULL,
+        setup_fixture, test_missing_platform_data, teardown_fixture);
+    g_test_add("/platform/bounds-malformed", struct test_fixture, NULL,
+        setup_fixture, test_bounded_malformed_platform_file, teardown_fixture);
+    g_test_add("/dbus/introspection-parity", struct test_fixture, NULL,
+        setup_fixture, test_introspection_xml_matches_api, teardown_fixture);
+    return g_test_run();
+}

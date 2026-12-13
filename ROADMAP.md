@@ -3,13 +3,14 @@
 ## Phase 0 — Bootstrap
 - [x] Establish independent repository, architecture and development instructions.
 - [ ] Confirm license with owner before importing third-party implementation.
-- [ ] Add C/GLib/GIO Meson skeleton, test runner, explicit read-only development mode, and documented dependencies.
-- [ ] Define introspection XML, error contracts and stable capability IDs.
+- [x] Add C/GLib/GIO Meson skeleton, test runner, explicit read-only development mode, and documented dependencies.
+- [x] Define initial introspection XML and stable platform capability IDs; mutation errors remain future work.
 
 ## Phase 1 — Read-only platform service
-- [ ] Implement version, capabilities and typed platform inventory.
+- [x] Implement version, capabilities and typed read-only platform inventory.
 - [ ] Implement bounded provider interface and monotonic freshness tracking.
-- [ ] Test private D-Bus activation, malformed data, provider absence, timeout, reconnect and stale results.
+- [x] Test private D-Bus method signatures, malformed parameters, unsupported methods, duplicate object registration, provider absence and missing files.
+- [ ] Test private bus name ownership conflict, bus loss/reconnect, provider timeout and stale asynchronous results.
 - [ ] Inventory DMI, CPU topology, memory, kernel/OS and safe hardware identifiers.
 - [ ] Build and test without root or running system service.
 
@@ -52,4 +53,14 @@
 
 ## Qualification status
 
-Documentation only at bootstrap. No implemented daemon, tests, hardware controls or package deployment. Source/build/fixture evidence and physical qualification are separate. Continue independent tasks when owner hardware evidence is needed.
+Initial read-only C/GLib/GIO service skeleton exists on `codex/read-only-service-foundation`. It registers the API object, serves bounded DMI/CPU/OS/kernel/memory fields from fixed read-only paths, and reports graphics/power providers unavailable without inventing telemetry. No root deployment, mutation, provider freshness, GPU enumeration, battery provider, or package is qualified. Synthetic private D-Bus tests are separate from physical hardware qualification; continue platform inventory and read-only provider discovery.
+
+## Checkpoint evidence (2026-12-13)
+
+- `ninja -C /tmp/maccontrold-build`: passed with `-Wall -Wextra -Wpedantic -Werror`.
+- `meson test -C /tmp/maccontrold-build --print-errorlogs`: passed; one Meson test executable runs eight GLib cases for API signatures, platform inventory, provider absence, malformed/unsupported calls, duplicate object registration, missing/oversized/invalid-UTF-8 metadata, and XML/runtime introspection parity.
+- ASan/UBSan build and test passed; GCC `-fanalyzer` build and test passed.
+- `sh tests/run-session-smoke.sh /tmp/maccontrold-build/maccontrold`: passed using a disposable D-Bus session. It verified name registration, duplicate-owner rejection, version/capability/platform replies, and SIGTERM cleanup.
+- `DESTDIR=/tmp/maccontrold-stage ninja -C /tmp/maccontrold-build install`: passed; staged only `/usr/bin/maccontrold` and the API XML under `/usr/share/dbus-1/interfaces`. No host installation or activation unit was created.
+- One manual private-session service run read CrackBook DMI/CPU-present/OS/kernel/memory identity. This was read-only and did not query any GPU node, temperature, fan, SMC or power-control interface.
+- Remaining: license confirmation before importing third-party code; typed provider modules and freshness timestamps; system-bus disconnect/reconnect; stable custom error namespace; polkit only when typed mutations are introduced; no graphics, battery, display or power mutations are implemented.

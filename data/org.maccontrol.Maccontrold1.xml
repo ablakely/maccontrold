@@ -1,0 +1,20 @@
+<node>
+  <interface name="org.maccontrol.Maccontrold1">
+    <method name="GetVersion">
+      <arg name="daemon_version" type="s" direction="out"/>
+      <arg name="api_major" type="s" direction="out"/>
+    </method>
+    <method name="GetCapabilities">
+      <arg name="capabilities" type="as" direction="out"/>
+    </method>
+    <method name="GetPlatform">
+      <arg name="properties" type="a{sv}" direction="out"/>
+    </method>
+    <method name="GetGraphicsDevices">
+      <arg name="devices" type="a(sa{sv})" direction="out"/>
+    </method>
+    <method name="GetPowerStatus">
+      <arg name="status" type="a{sv}" direction="out"/>
+    </method>
+  </interface>
+</node>

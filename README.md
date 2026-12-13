@@ -2,7 +2,7 @@
 
 MacControl's independent Linux platform-management service. It coordinates capability-aware graphics, display, CPU/power, battery, backlight, inventory and diagnostics providers for macctl and MacApplet.
 
-**Status:** documentation bootstrap; no daemon, executable, service installation or hardware control is implemented yet.
+**Status:** initial read-only service and private D-Bus tests are implemented on `codex/read-only-service-foundation`. The daemon is buildable and testable without root. No system service, hardware policy mutation, GPU operation or package installation is enabled.
 
 ## Design
 
@@ -12,6 +12,22 @@ MacControl's independent Linux platform-management service. It coordinates capab
 - Keep graphical-session operations in an unprivileged per-user backend. Never run XRandR or the applet as root.
 - Run on ordinary Linux installations as well as Apple hardware; no dependency on linux-crackbook.
 - macfand retains independent cooling policy and hardware ownership.
+
+The API currently exposes version, capability discovery, typed platform identity, an empty graphics-device list until a safe provider is qualified, and explicit unavailable power-provider status. It reads bounded DMI, CPU-present, OS release, kernel release, and memory files. Serial numbers are excluded. No temperature or power value is fabricated when a provider is absent.
+
+## Build and isolated development
+
+Dependencies: C compiler, Meson, Ninja, GLib/GIO (>=2.70), and a private D-Bus daemon for tests.
+
+```sh
+meson setup build --prefix=/usr
+meson compile -C build
+meson test -C build --print-errorlogs
+```
+
+The test suite starts a private `GTestDBus` and uses a synthetic sysfs/proc root. For a manual user-session smoke test, run `dbus-run-session -- build/maccontrold --session-bus`, then call the read-only methods with `gdbus`. The default runtime mode connects to the system bus; no system-bus policy or activation unit is installed yet.
+
+The interface XML is in `data/org.maccontrol.Maccontrold1.xml`. No mutation methods are registered. This is a compatibility starting point, not a release-stable contract until provider types and error behavior receive further review.
 
 See [ROADMAP.md](ROADMAP.md), [architecture](docs/architecture.md) and [AGENTS.md](AGENTS.md).
 

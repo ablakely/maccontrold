@@ -4,7 +4,7 @@
 
 maccontrold owns platform capability discovery and coordinates supported policy through existing providers. It does not implement kernel drivers, fan control, window management or phone/display transport. macfand owns cooling independently; MacOverview owns workspace presentation; MacConnect owns connectivity and remote-display transport. Clients tolerate any component being absent.
 
-Start in C with GLib/GIO, Meson/Ninja, and testable provider interfaces. Keep hardware discovery, snapshot validation, policy, authorization, D-Bus serialization, and session display integration separate. Use a dedicated service account and minimum permissions where possible; no blanket root requirement. Do not install a privileged service in the initial development phase.
+Start in C with GLib/GIO, Meson/Ninja, and testable provider interfaces. Keep hardware discovery, snapshot validation, policy, authorization, D-Bus serialization, and session display integration separate. Use a dedicated service account and minimum permissions where possible; no blanket root requirement. Do not install a privileged service in the initial development phase. The first service implementation only serves read-only methods and has a private-session development mode.
 
 ## System D-Bus API (proposed major 1)
 
@@ -20,7 +20,7 @@ Follow the existing MacControl integration contract:
 
 Document complete introspection XML, property types and bounds before freezing signatures. Providers must have bounded execution time, independent availability/error state and monotonic observation timestamps. Cache samples, mark stale explicitly, and never substitute zero for unknown values. Avoid waking runtime-suspended GPUs through discovery. Unknown fields/capabilities are additive; incompatible changes require a new major interface.
 
-Stable error namespace: `org.maccontrol.Maccontrold1.Error.*`, with Unsupported, InvalidArgument, NotAuthorized, ProviderUnavailable, Conflict, StaleData and Internal.
+Stable error namespace proposal: `org.maccontrol.Maccontrold1.Error.*`, with Unsupported, InvalidArgument, NotAuthorized, ProviderUnavailable, Conflict, StaleData and Internal. The current read-only methods rely on standard D-Bus UnknownMethod and InvalidArgs errors; the custom error namespace is not implemented until typed mutations/provider failure contracts are introduced.
 
 Future typed mutations, not implemented or promised: SetPowerProfile(s)->s, SetGraphicsPolicy(s)->s, SetChargeThresholds(uu)->(uu). Validate supported values and caller identity; use Polkit or the responsible provider's existing authorization; return the observed result. Never accept arbitrary file paths, raw SMC keys, raw PCI power commands, arbitrary shell commands or unbounded requests.
 
