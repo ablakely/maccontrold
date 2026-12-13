@@ -1,6 +1,3 @@
-Warning: truncated output (original token count: 25120)
-Total output lines: 2242
-
 #include "maccontrold.h"
 
 #include <glib/gstdio.h>
@@ -531,7 +528,1170 @@ static void test_power_profile_parsing(void)
     g_assert_cmpstr(active, ==, "balanced");
     GVariant *profiles = g_variant_lookup_value(status, "available-profiles",
                                                  G_VARIANT_TYPE_STRING_ARRAY);
-    g_assert_nonnull(profi…13120 tokens truncated…   GDBusNodeInfo **node_info)
+    g_assert_nonnull(profiles);
+    g_assert_cmpuint(g_variant_n_children(profiles), ==, 2U);
+    g_variant_unref(profiles);
+    g_variant_unref(status);
+    g_variant_unref(raw);
+
+    raw = power_profile_properties("performance");
+    status = mc_power_profiles_status(raw, &error);
+    g_assert_null(status);
+    g_assert_error(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA);
+    g_clear_error(&error);
+    g_variant_unref(raw);
+
+    status = mc_power_profiles_status(NULL, &error);
+    g_assert_null(status);
+    g_assert_error(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT);
+    g_clear_error(&error);
+}
+
+static void test_cpu_power_sysfs_observations(
+    struct test_fixture *fixture, gconstpointer data)
+{
+    (void)data;
+    mc_service_unregister(fixture->service);
+    fixture->service = NULL;
+    write_fixture_file(fixture->sysfs_root,
+        "devices/system/cpu/cpufreq/policy0/scaling_cur_freq", "1800000\n");
+    write_fixture_file(fixture->sysfs_root,
+        "devices/system/cpu/cpufreq/policy0/scaling_min_freq", "800000\n");
+    write_fixture_file(fixture->sysfs_root,
+        "devices/system/cpu/cpufreq/policy0/scaling_max_freq", "3600000\n");
+    write_fixture_file(fixture->sysfs_root,
+        "devices/system/cpu/cpufreq/policy0/scaling_driver", "intel_pstate\n");
+    write_fixture_file(fixture->sysfs_root,
+        "devices/system/cpu/cpufreq/policy0/scaling_governor", "powersave\n");
+    write_fixture_file(fixture->sysfs_root,
+        "devices/system/cpu/cpufreq/policy0/scaling_available_governors",
+        "performance powersave\n");
+    write_fixture_file(fixture->sysfs_root,
+        "devices/system/cpu/cpufreq/policy0/energy_performance_preference",
+        "balance_performance\n");
+    write_fixture_file(fixture->sysfs_root,
+        "devices/system/cpu/cpufreq/policy0/energy_performance_available_preferences",
+        "performance balance_performance balance_power power\n");
+    write_fixture_file(fixture->sysfs_root,
+        "devices/system/cpu/cpufreq/policy1/scaling_cur_freq", "not-a-number\n");
+    write_fixture_file(fixture->sysfs_root,
+        "devices/system/cpu/cpu0/topology/physical_package_id", "0\n");
+    write_fixture_file(fixture->sysfs_root,
+        "devices/system/cpu/cpu0/thermal_throttle/core_throttle_count",
+        "17\n");
+    write_fixture_file(fixture->sysfs_root,
+        "devices/system/cpu/cpu0/thermal_throttle/package_throttle_count",
+        "12345678901234\n");
+    write_fixture_file(fixture->sysfs_root,
+        "devices/system/cpu/cpu0/thermal_throttle/core_throttle_total_time_ms",
+        "321\n");
+    write_fixture_file(fixture->sysfs_root,
+        "devices/system/cpu/cpu0/thermal_throttle/package_throttle_max_time_ms",
+        "88\n");
+    write_fixture_file(fixture->sysfs_root,
+        "devices/system/cpu/cpu1/thermal_throttle/core_throttle_count",
+        "not-a-counter\n");
+    write_fixture_file(fixture->sysfs_root,
+        "class/powercap/intel-rapl:0/name", "package-0\n");
+    write_fixture_file(fixture->sysfs_root,
+        "class/powercap/intel-rapl:0/energy_uj", "1000000\n");
+    write_fixture_file(fixture->sysfs_root,
+        "class/powercap/intel-rapl:0/max_energy_range_uj", "262143328850\n");
+    write_fixture_file(fixture->sysfs_root,
+        "class/powercap/intel-rapl:0/constraint_0_power_limit_uw", "35000000\n");
+    write_fixture_file(fixture->sysfs_root,
+        "class/powercap/intel-rapl:0/constraint_0_max_power_uw", "55000000\n");
+    write_fixture_file(fixture->sysfs_root,
+        "class/powercap/amd-rapl:0/name", "malformed-package\n");
+    write_fixture_file(fixture->sysfs_root,
+        "class/powercap/amd-rapl:0/constraint_0_power_limit_uw", "60000000\n");
+    write_fixture_file(fixture->sysfs_root,
+        "class/powercap/amd-rapl:0/constraint_0_max_power_uw", "50000000\n");
+    const struct mc_service_options options = {
+        .platform_snapshot_max_age_us = 2 * G_USEC_PER_SEC,
+        .platform_refresh_interval_ms = 100U
+    };
+    GError *error = NULL;
+    fixture->service = mc_service_register_with_options(fixture->connection,
+        &fixture->roots, &options, &error);
+    g_assert_no_error(error);
+    g_assert_nonnull(fixture->service);
+    GVariant *reply = call_method(fixture, "GetCpuPowerStatus",
+                                  g_variant_new("()"), &error);
+    g_assert_no_error(error);
+    GVariant *status = g_variant_get_child_value(reply, 0U);
+    gboolean available = FALSE;
+    g_assert_true(g_variant_lookup(status, "provider-available", "b",
+                                   &available));
+    g_assert_true(available);
+    const gchar *state = NULL;
+    g_assert_true(g_variant_lookup(status, "provider-state", "&s", &state));
+    g_assert_cmpstr(state, ==, "fresh");
+    GVariant *policies = g_variant_lookup_value(status, "cpu-policies",
+                                                 G_VARIANT_TYPE("a(sa{sv})"));
+    GVariant *rapl = g_variant_lookup_value(status, "rapl-packages",
+                                             G_VARIANT_TYPE("a(sa{sv})"));
+    GVariant *throttle = g_variant_lookup_value(status,
+        "thermal-throttle-observations", G_VARIANT_TYPE("a(sa{sv})"));
+    g_assert_nonnull(policies);
+    g_assert_nonnull(rapl);
+    g_assert_nonnull(throttle);
+    g_assert_cmpuint(g_variant_n_children(policies), ==, 1U);
+    g_assert_cmpuint(g_variant_n_children(rapl), ==, 1U);
+    g_assert_cmpuint(g_variant_n_children(throttle), ==, 1U);
+    const gchar *id = NULL;
+    GVariant *properties = NULL;
+    g_variant_get_child(policies, 0U, "(&s@a{sv})", &id, &properties);
+    g_assert_cmpstr(id, ==, "cpu-policy:policy0");
+    const gchar *governor = NULL, *preference = NULL;
+    guint64 current = 0U;
+    g_assert_true(g_variant_lookup(properties, "governor", "&s", &governor));
+    g_assert_cmpstr(governor, ==, "powersave");
+    g_assert_true(g_variant_lookup(properties, "energy-preference", "&s",
+                                   &preference));
+    g_assert_cmpstr(preference, ==, "balance_performance");
+    g_assert_true(g_variant_lookup(properties, "driver-reported-current-khz",
+                                   "t", &current));
+    g_assert_cmpuint(current, ==, 1800000U);
+    g_variant_unref(properties);
+    g_variant_get_child(rapl, 0U, "(&s@a{sv})", &id, &properties);
+    g_assert_cmpstr(id, ==, "rapl:intel-rapl:0");
+    gboolean constraints = FALSE;
+    g_assert_true(g_variant_lookup(properties,
+        "power-limit-constraints-present", "b", &constraints));
+    g_assert_true(constraints);
+    g_variant_unref(properties);
+    g_variant_get_child(throttle, 0U, "(&s@a{sv})", &id, &properties);
+    g_assert_cmpstr(id, ==, "cpu0");
+    guint64 core_count = 0U, package_count = 0U, package_id = G_MAXUINT64;
+    g_assert_true(g_variant_lookup(properties, "core-throttle-count", "t",
+                                   &core_count));
+    g_assert_cmpuint(core_count, ==, 17U);
+    g_assert_true(g_variant_lookup(properties, "package-throttle-count", "t",
+                                   &package_count));
+    g_assert_cmpuint(package_count, ==, G_GUINT64_CONSTANT(12345678901234));
+    g_assert_true(g_variant_lookup(properties, "physical-package-id", "t",
+                                   &package_id));
+    g_assert_cmpuint(package_id, ==, 0U);
+    g_variant_unref(properties);
+    g_variant_unref(policies);
+    g_variant_unref(rapl);
+    g_variant_unref(throttle);
+    g_variant_unref(status);
+    g_variant_unref(reply);
+
+    reply = call_method(fixture, "GetCapabilities", g_variant_new("()"),
+                        &error);
+    g_assert_no_error(error);
+    GVariant *caps = g_variant_get_child_value(reply, 0U);
+    gboolean has_frequency = FALSE, has_epp = FALSE, has_rapl = FALSE;
+    gboolean has_throttle = FALSE;
+    GVariantIter iter;
+    const gchar *capability = NULL;
+    g_variant_iter_init(&iter, caps);
+    while (g_variant_iter_next(&iter, "&s", &capability)) {
+        if (g_strcmp0(capability, "cpu.frequency-policy-read") == 0)
+            has_frequency = TRUE;
+        if (g_strcmp0(capability, "cpu.energy-preference-read") == 0)
+            has_epp = TRUE;
+        if (g_strcmp0(capability, "cpu.rapl-read") == 0)
+            has_rapl = TRUE;
+        if (g_strcmp0(capability, "cpu.thermal-throttle-read") == 0)
+            has_throttle = TRUE;
+    }
+    g_assert_true(has_frequency);
+    g_assert_true(has_epp);
+    g_assert_true(has_rapl);
+    g_assert_true(has_throttle);
+    g_variant_unref(caps);
+    g_variant_unref(reply);
+
+    const gchar *non_throttle_files[] = {
+        "devices/system/cpu/cpufreq/policy0/scaling_cur_freq",
+        "devices/system/cpu/cpufreq/policy0/scaling_min_freq",
+        "devices/system/cpu/cpufreq/policy0/scaling_max_freq",
+        "devices/system/cpu/cpufreq/policy0/scaling_driver",
+        "devices/system/cpu/cpufreq/policy0/scaling_governor",
+        "devices/system/cpu/cpufreq/policy0/scaling_available_governors",
+        "devices/system/cpu/cpufreq/policy0/energy_performance_preference",
+        "devices/system/cpu/cpufreq/policy0/energy_performance_available_preferences",
+        "devices/system/cpu/cpufreq/policy1/scaling_cur_freq",
+        "class/powercap/intel-rapl:0/name",
+        "class/powercap/intel-rapl:0/energy_uj",
+        "class/powercap/intel-rapl:0/max_energy_range_uj",
+        "class/powercap/intel-rapl:0/constraint_0_power_limit_uw",
+        "class/powercap/intel-rapl:0/constraint_0_max_power_uw"
+    };
+    for (gsize i = 0U; i < G_N_ELEMENTS(non_throttle_files); i++)
+        remove_fixture_file(fixture->sysfs_root, non_throttle_files[i]);
+    mc_service_unregister(fixture->service);
+    fixture->service = NULL;
+    fixture->service = mc_service_register(fixture->connection,
+        &fixture->roots, &error);
+    g_assert_no_error(error);
+    g_assert_nonnull(fixture->service);
+    reply = call_method(fixture, "GetCpuPowerStatus", g_variant_new("()"),
+                        &error);
+    g_assert_no_error(error);
+    status = g_variant_get_child_value(reply, 0U);
+    available = FALSE;
+    g_assert_true(g_variant_lookup(status, "provider-available", "b",
+                                   &available));
+    g_assert_true(available);
+    throttle = g_variant_lookup_value(status,
+        "thermal-throttle-observations", G_VARIANT_TYPE("a(sa{sv})"));
+    g_assert_nonnull(throttle);
+    g_assert_cmpuint(g_variant_n_children(throttle), ==, 1U);
+    g_variant_unref(throttle);
+    g_variant_unref(status);
+    g_variant_unref(reply);
+}
+
+static void test_battery_charge_threshold_readback(
+    struct test_fixture *fixture, gconstpointer data)
+{
+    (void)data;
+    mc_service_unregister(fixture->service);
+    fixture->service = NULL;
+    write_fixture_file(fixture->sysfs_root,
+        "class/power_supply/BAT0/type", "Battery\n");
+    write_fixture_file(fixture->sysfs_root,
+        "class/power_supply/BAT0/charge_control_start_threshold", "50\n");
+    write_fixture_file(fixture->sysfs_root,
+        "class/power_supply/BAT0/charge_control_end_threshold", "80\n");
+    write_fixture_file(fixture->sysfs_root,
+        "class/power_supply/BAT1/type", "Battery\n");
+    write_fixture_file(fixture->sysfs_root,
+        "class/power_supply/BAT1/charge_control_start_threshold", "90\n");
+    write_fixture_file(fixture->sysfs_root,
+        "class/power_supply/BAT1/charge_control_end_threshold", "80\n");
+    write_fixture_file(fixture->sysfs_root,
+        "class/power_supply/AC/type", "Mains\n");
+    write_fixture_file(fixture->sysfs_root,
+        "class/power_supply/AC/charge_control_end_threshold", "100\n");
+    write_fixture_file(fixture->sysfs_root,
+        "class/power_supply/BAT2/type", "Battery\n");
+    write_fixture_file(fixture->sysfs_root,
+        "class/power_supply/BAT2/charge_control_end_threshold", "101\n");
+    const struct mc_service_options options = {
+        .platform_snapshot_max_age_us = 2 * G_USEC_PER_SEC,
+        .platform_refresh_interval_ms = 100U
+    };
+    GError *error = NULL;
+    fixture->service = mc_service_register_with_options(fixture->connection,
+        &fixture->roots, &options, &error);
+    g_assert_no_error(error);
+    g_assert_nonnull(fixture->service);
+
+    GVariant *reply = call_method(fixture, "GetPowerStatus",
+                                  g_variant_new("()"), &error);
+    g_assert_no_error(error);
+    GVariant *status = g_variant_get_child_value(reply, 0U);
+    const gchar *provider_state = NULL, *threshold_state = NULL;
+    gboolean upower_available = TRUE;
+    g_assert_true(g_variant_lookup(status, "provider-available", "b",
+                                   &upower_available));
+    g_assert_false(upower_available);
+    g_assert_true(g_variant_lookup(status, "provider-state", "&s",
+                                   &provider_state));
+    g_assert_cmpstr(provider_state, ==, "unavailable");
+    g_assert_true(g_variant_lookup(status, "charge-threshold-provider-state",
+                                   "&s", &threshold_state));
+    g_assert_cmpstr(threshold_state, ==, "fresh");
+    GVariant *thresholds = g_variant_lookup_value(status, "charge-thresholds",
+                                                   G_VARIANT_TYPE("a(sa{sv})"));
+    g_assert_nonnull(thresholds);
+    g_assert_cmpuint(g_variant_n_children(thresholds), ==, 1U);
+    const gchar *name = NULL;
+    GVariant *properties = NULL;
+    g_variant_get_child(thresholds, 0U, "(&s@a{sv})", &name, &properties);
+    g_assert_cmpstr(name, ==, "BAT0");
+    guint64 start = 0U, end = 0U;
+    g_assert_true(g_variant_lookup(properties,
+        "charge-start-threshold-percent", "t", &start));
+    g_assert_true(g_variant_lookup(properties,
+        "charge-end-threshold-percent", "t", &end));
+    g_assert_cmpuint(start, ==, 50U);
+    g_assert_cmpuint(end, ==, 80U);
+    g_variant_unref(properties);
+    g_variant_unref(thresholds);
+    g_variant_unref(status);
+    g_variant_unref(reply);
+
+    reply = call_method(fixture, "GetCapabilities", g_variant_new("()"),
+                        &error);
+    g_assert_no_error(error);
+    GVariant *caps = g_variant_get_child_value(reply, 0U);
+    gboolean threshold_capability = FALSE;
+    GVariantIter iter;
+    const gchar *capability = NULL;
+    g_variant_iter_init(&iter, caps);
+    while (g_variant_iter_next(&iter, "&s", &capability))
+        if (g_strcmp0(capability, "battery.charge-threshold-read") == 0)
+            threshold_capability = TRUE;
+    g_assert_true(threshold_capability);
+    g_variant_unref(caps);
+    g_variant_unref(reply);
+}
+
+static void test_policy_service_diagnostics(void)
+{
+    GVariantBuilder units;
+    g_variant_builder_init(&units, G_VARIANT_TYPE("a(ssssssouso)"));
+    g_variant_builder_add(&units, "(ssssssouso)", "tlp.service",
+        "TLP system service", "loaded", "active", "running", "",
+        "/org/freedesktop/systemd1/unit/tlp_2eservice", 0U, "", "/");
+    g_variant_builder_add(&units, "(ssssssouso)", "cups.service",
+        "CUPS Scheduler", "loaded", "active", "running", "",
+        "/org/freedesktop/systemd1/unit/cups_2eservice", 0U, "", "/");
+    g_variant_builder_add(&units, "(ssssssouso)",
+        "power-profiles-daemon.service", "Power Profiles Daemon", "loaded",
+        "inactive", "dead", "", "/org/freedesktop/systemd1/unit/ppd_2eservice",
+        0U, "", "/");
+    GVariant *input = g_variant_ref_sink(g_variant_builder_end(&units));
+    GError *error = NULL;
+    GVariant *status = mc_policy_services_status(input, &error);
+    g_assert_no_error(error);
+    g_assert_nonnull(status);
+    const gchar *coverage = NULL, *attribution = NULL;
+    g_assert_true(g_variant_lookup(status, "coverage", "&s", &coverage));
+    g_assert_cmpstr(coverage, ==, "known-systemd-units-only");
+    g_assert_true(g_variant_lookup(status, "owner-attribution", "&s",
+                                   &attribution));
+    g_assert_cmpstr(attribution, ==, "not-provided-by-systemd");
+    GVariant *observed = g_variant_lookup_value(status,
+        "observed-policy-services", G_VARIANT_TYPE("a(sa{sv})"));
+    g_assert_nonnull(observed);
+    g_assert_cmpuint(g_variant_n_children(observed), ==, 2U);
+    GVariant *possible = g_variant_lookup_value(status,
+        "possible-policy-conflicts", G_VARIANT_TYPE("as"));
+    g_assert_nonnull(possible);
+    g_assert_cmpuint(g_variant_n_children(possible), ==, 1U);
+    const gchar *unit_name = NULL;
+    g_variant_get_child(possible, 0U, "&s", &unit_name);
+    g_assert_cmpstr(unit_name, ==, "tlp.service");
+    g_variant_unref(possible);
+    g_variant_unref(observed);
+    g_variant_unref(status);
+    g_variant_unref(input);
+
+    GVariant *malformed = g_variant_ref_sink(g_variant_new_strv(NULL, 0));
+    status = mc_policy_services_status(malformed, &error);
+    g_assert_null(status);
+    g_assert_error(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT);
+    g_clear_error(&error);
+    g_variant_unref(malformed);
+}
+
+static void test_policy_status_provider_unavailable(
+    struct test_fixture *fixture, gconstpointer data)
+{
+    (void)data;
+    GError *error = NULL;
+    GVariant *reply = call_method(fixture, "GetPolicyOwnershipStatus",
+                                  g_variant_new("()"), &error);
+    g_assert_no_error(error);
+    GVariant *status = g_variant_get_child_value(reply, 0U);
+    gboolean available = TRUE;
+    const gchar *state = NULL, *coverage = NULL;
+    g_assert_true(g_variant_lookup(status, "provider-available", "b",
+                                   &available));
+    g_assert_false(available);
+    g_assert_true(g_variant_lookup(status, "provider-state", "&s", &state));
+    g_assert_cmpstr(state, ==, "unavailable");
+    g_assert_true(g_variant_lookup(status, "coverage", "&s", &coverage));
+    g_assert_cmpstr(coverage, ==, "known-systemd-units-only");
+    g_variant_unref(status);
+    g_variant_unref(reply);
+}
+
+static const gchar fake_systemd_xml[] =
+    "<node><interface name='org.freedesktop.systemd1.Manager'>"
+    "<method name='ListUnits'><arg type='a(ssssssouso)' direction='out'/>"
+    "</method></interface></node>";
+
+static GDBusMethodInvocation *delayed_systemd_invocation;
+static gboolean delayed_systemd_reply_done;
+
+static gboolean return_delayed_systemd_reply(gpointer user_data)
+{
+    (void)user_data;
+    GVariantBuilder units;
+    g_variant_builder_init(&units, G_VARIANT_TYPE("a(ssssssouso)"));
+    g_dbus_method_invocation_return_value(delayed_systemd_invocation,
+        g_variant_new("(@a(ssssssouso))", g_variant_builder_end(&units)));
+    g_clear_object(&delayed_systemd_invocation);
+    delayed_systemd_reply_done = TRUE;
+    return G_SOURCE_REMOVE;
+}
+
+static void fake_systemd_method_call(GDBusConnection *connection,
+    const gchar *sender, const gchar *object_path, const gchar *interface_name,
+    const gchar *method_name, GVariant *parameters,
+    GDBusMethodInvocation *invocation, gpointer user_data)
+{
+    (void)connection;
+    (void)sender;
+    (void)object_path;
+    (void)interface_name;
+    (void)parameters;
+    (void)user_data;
+    if (g_strcmp0(method_name, "ListUnits") != 0) {
+        g_dbus_method_invocation_return_error(invocation, G_DBUS_ERROR,
+            G_DBUS_ERROR_UNKNOWN_METHOD, "Unsupported fake method");
+        return;
+    }
+    if (g_getenv("MC_DELAY_SYSTEMD_LISTUNITS")) {
+        g_assert_null(delayed_systemd_invocation);
+        delayed_systemd_invocation = g_object_ref(invocation);
+        delayed_systemd_reply_done = FALSE;
+        g_timeout_add(300U, return_delayed_systemd_reply, NULL);
+        return;
+    }
+    GVariantBuilder units;
+    g_variant_builder_init(&units, G_VARIANT_TYPE("a(ssssssouso)"));
+    g_variant_builder_add(&units, "(ssssssouso)", "tuned.service",
+        "TuneD service", "loaded", "active", "running", "",
+        "/org/freedesktop/systemd1/unit/tuned_2eservice", 0U, "", "/");
+    g_dbus_method_invocation_return_value(invocation,
+        g_variant_new("(@a(ssssssouso))", g_variant_builder_end(&units)));
+}
+
+static void test_unregister_cancels_pending_policy_query(
+    struct test_fixture *fixture, gconstpointer data)
+{
+    (void)data;
+    if (g_getenv("MC_SKIP_PROVIDER_DBUS")) {
+        g_test_skip("Provider D-Bus message decoding has a host GLib/GIO sanitizer allocation");
+        return;
+    }
+    mc_service_unregister(fixture->service);
+    fixture->service = NULL;
+    GError *error = NULL;
+    GDBusNodeInfo *node = g_dbus_node_info_new_for_xml(fake_systemd_xml, &error);
+    g_assert_no_error(error);
+    const GDBusInterfaceVTable vtable = {
+        .method_call = fake_systemd_method_call
+    };
+    guint registration = g_dbus_connection_register_object(fixture->connection,
+        "/org/freedesktop/systemd1", node->interfaces[0], &vtable, NULL,
+        NULL, &error);
+    g_assert_no_error(error);
+    g_assert_cmpuint(registration, >, 0U);
+    GVariant *name_reply = g_dbus_connection_call_sync(fixture->connection,
+        "org.freedesktop.DBus", "/org/freedesktop/DBus",
+        "org.freedesktop.DBus", "RequestName",
+        g_variant_new("(su)", "org.freedesktop.systemd1", 0U),
+        G_VARIANT_TYPE("(u)"), G_DBUS_CALL_FLAGS_NONE, 1000, NULL, &error);
+    g_assert_no_error(error);
+    guint32 name_result = 0U;
+    g_variant_get(name_reply, "(u)", &name_result);
+    g_assert_cmpuint(name_result, ==, 1U);
+    g_variant_unref(name_reply);
+
+    g_setenv("MC_DELAY_SYSTEMD_LISTUNITS", "1", TRUE);
+    delayed_systemd_invocation = NULL;
+    delayed_systemd_reply_done = FALSE;
+    const struct mc_service_options options = {
+        .platform_snapshot_max_age_us = 15 * G_USEC_PER_SEC,
+        .platform_refresh_interval_ms = 60U * 1000U
+    };
+    fixture->service = mc_service_register_with_options(fixture->connection,
+        &fixture->roots, &options, &error);
+    g_assert_no_error(error);
+    g_assert_nonnull(fixture->service);
+    gint64 deadline = g_get_monotonic_time() + G_USEC_PER_SEC;
+    while (!delayed_systemd_invocation && g_get_monotonic_time() < deadline) {
+        while (g_main_context_iteration(NULL, FALSE)) { }
+        g_usleep(1000U);
+    }
+    g_assert_nonnull(delayed_systemd_invocation);
+
+    gint64 start = g_get_monotonic_time();
+    mc_service_unregister(fixture->service);
+    fixture->service = NULL;
+    gint64 elapsed = g_get_monotonic_time() - start;
+    g_assert_cmpint(elapsed, <, 250 * 1000);
+    g_assert_false(delayed_systemd_reply_done);
+
+    deadline = g_get_monotonic_time() + G_USEC_PER_SEC;
+    while (!delayed_systemd_reply_done && g_get_monotonic_time() < deadline) {
+        while (g_main_context_iteration(NULL, FALSE)) { }
+        g_usleep(1000U);
+    }
+    g_assert_true(delayed_systemd_reply_done);
+    g_unsetenv("MC_DELAY_SYSTEMD_LISTUNITS");
+    (void)g_dbus_connection_call_sync(fixture->connection,
+        "org.freedesktop.DBus", "/org/freedesktop/DBus",
+        "org.freedesktop.DBus", "ReleaseName",
+        g_variant_new("(s)", "org.freedesktop.systemd1"),
+        G_VARIANT_TYPE("(u)"), G_DBUS_CALL_FLAGS_NONE, 1000, NULL, &error);
+    g_assert_no_error(error);
+    g_dbus_connection_unregister_object(fixture->connection, registration);
+    g_dbus_node_info_unref(node);
+}
+
+static void test_policy_status_active_manager(
+    struct test_fixture *fixture, gconstpointer data)
+{
+    (void)data;
+    if (g_getenv("MC_SKIP_PROVIDER_DBUS")) {
+        g_test_skip("Private systemd-manager D-Bus call triggers this host GLib/GIO worker-thread LeakSanitizer allocation; the bounded parser remains sanitizer-tested");
+        return;
+    }
+    mc_service_unregister(fixture->service);
+    fixture->service = NULL;
+    GError *error = NULL;
+    GDBusNodeInfo *node = g_dbus_node_info_new_for_xml(fake_systemd_xml, &error);
+    g_assert_no_error(error);
+    const GDBusInterfaceVTable vtable = {
+        .method_call = fake_systemd_method_call
+    };
+    guint registration = g_dbus_connection_register_object(fixture->connection,
+        "/org/freedesktop/systemd1", node->interfaces[0], &vtable, NULL,
+        NULL, &error);
+    g_assert_no_error(error);
+    g_assert_cmpuint(registration, >, 0U);
+    GVariant *name_reply = g_dbus_connection_call_sync(fixture->connection,
+        "org.freedesktop.DBus", "/org/freedesktop/DBus",
+        "org.freedesktop.DBus", "RequestName",
+        g_variant_new("(su)", "org.freedesktop.systemd1", 0U),
+        G_VARIANT_TYPE("(u)"), G_DBUS_CALL_FLAGS_NONE, 1000, NULL, &error);
+    g_assert_no_error(error);
+    guint32 name_result = 0U;
+    g_variant_get(name_reply, "(u)", &name_result);
+    g_assert_cmpuint(name_result, ==, 1U);
+    g_variant_unref(name_reply);
+    fixture->service = mc_service_register(fixture->connection,
+                                            &fixture->roots, &error);
+    g_assert_no_error(error);
+    g_assert_nonnull(fixture->service);
+
+    gboolean observed_active = FALSE;
+    for (guint attempt = 0U; attempt < 100U && !observed_active; attempt++) {
+        while (g_main_context_iteration(NULL, FALSE)) { }
+        GVariant *reply = call_method(fixture, "GetPolicyOwnershipStatus",
+                                      g_variant_new("()"), &error);
+        g_assert_no_error(error);
+        GVariant *status = g_variant_get_child_value(reply, 0U);
+        const gchar *state = NULL;
+        if (g_variant_lookup(status, "provider-state", "&s", &state) &&
+            g_strcmp0(state, "fresh") == 0) {
+            GVariant *possible = g_variant_lookup_value(status,
+                "possible-policy-conflicts", G_VARIANT_TYPE("as"));
+            g_assert_nonnull(possible);
+            if (g_variant_n_children(possible) == 1U) {
+                const gchar *unit_name = NULL;
+                g_variant_get_child(possible, 0U, "&s", &unit_name);
+                observed_active = g_strcmp0(unit_name, "tuned.service") == 0;
+            }
+            g_clear_pointer(&possible, g_variant_unref);
+        }
+        g_variant_unref(status);
+        g_variant_unref(reply);
+        if (!observed_active) g_usleep(10 * 1000);
+    }
+    g_assert_true(observed_active);
+    GVariant *capability_reply = call_method(fixture, "GetCapabilities",
+        g_variant_new("()"), &error);
+    g_assert_no_error(error);
+    GVariant *capabilities = g_variant_get_child_value(capability_reply, 0U);
+    gboolean has_policy_diagnostics = FALSE;
+    GVariantIter capability_iter;
+    const gchar *capability = NULL;
+    g_variant_iter_init(&capability_iter, capabilities);
+    while (g_variant_iter_next(&capability_iter, "&s", &capability))
+        if (g_strcmp0(capability, "power.policy-service-diagnostics") == 0)
+            has_policy_diagnostics = TRUE;
+    g_assert_true(has_policy_diagnostics);
+    g_variant_unref(capabilities);
+    g_variant_unref(capability_reply);
+    (void)g_dbus_connection_call_sync(fixture->connection,
+        "org.freedesktop.DBus", "/org/freedesktop/DBus",
+        "org.freedesktop.DBus", "ReleaseName",
+        g_variant_new("(s)", "org.freedesktop.systemd1"),
+        G_VARIANT_TYPE("(u)"), G_DBUS_CALL_FLAGS_NONE, 1000, NULL, &error);
+    g_assert_no_error(error);
+    g_dbus_connection_unregister_object(fixture->connection, registration);
+    g_dbus_node_info_unref(node);
+}
+
+static void test_graphics_runtime_safety(struct test_fixture *fixture,
+                                         gconstpointer data)
+{
+    (void)data;
+    mc_service_unregister(fixture->service);
+    fixture->service = NULL;
+    write_fixture_file(fixture->sysfs_root,
+        "class/drm/card0/device/power/runtime_status", "suspended\n");
+    write_fixture_file(fixture->sysfs_root,
+        "class/drm/card0/device/vendor", "malformed-on-purpose\n");
+    write_fixture_file(fixture->sysfs_root,
+        "class/drm/card0/device/device", "also-malformed\n");
+    write_fixture_file(fixture->sysfs_root,
+        "class/drm/card0/device/boot_vga", "1\n");
+    write_fixture_file(fixture->sysfs_root,
+        "class/drm/card1/device/power/runtime_status", "active\n");
+    write_fixture_file(fixture->sysfs_root,
+        "class/drm/card1/device/vendor", "0x8086\n");
+    write_fixture_file(fixture->sysfs_root,
+        "class/drm/card1/device/device", "0x1234\n");
+    write_fixture_file(fixture->sysfs_root,
+        "class/drm/card1/device/boot_vga", "1\n");
+
+    GError *error = NULL;
+    fixture->service = mc_service_register(fixture->connection,
+        &fixture->roots, &error);
+    g_assert_no_error(error);
+    g_assert_nonnull(fixture->service);
+    GVariant *reply = call_method(fixture, "GetGraphicsDevices",
+                                  g_variant_new("()"), &error);
+    g_assert_no_error(error);
+    g_assert_nonnull(reply);
+    GVariant *devices = g_variant_get_child_value(reply, 0);
+    g_assert_cmpuint(g_variant_n_children(devices), ==, 2U);
+    gboolean saw_suspended = FALSE;
+    gboolean saw_active = FALSE;
+    GVariantIter iter;
+    const gchar *id = NULL;
+    GVariant *properties = NULL;
+    g_variant_iter_init(&iter, devices);
+    while (g_variant_iter_next(&iter, "(&s@a{sv})", &id, &properties)) {
+        const gchar *runtime = NULL;
+        const gchar *identity_state = NULL;
+        const gchar *snapshot_state = NULL;
+        guint64 age = G_MAXUINT64;
+        g_assert_true(g_variant_lookup(properties, "runtime-state", "&s",
+                                       &runtime));
+        g_assert_true(g_variant_lookup(properties, "gpu-identity-state", "&s",
+                                       &identity_state));
+        g_assert_true(g_variant_lookup(properties, "snapshot-state", "&s",
+                                       &snapshot_state));
+        g_assert_true(g_variant_lookup(properties, "snapshot-age-usec", "t",
+                                       &age));
+        g_assert_cmpstr(snapshot_state, ==, "fresh");
+        g_assert_cmpuint(age, <, 15U * G_USEC_PER_SEC);
+        if (g_strcmp0(id, "drm:card0") == 0) {
+            saw_suspended = TRUE;
+            g_assert_cmpstr(runtime, ==, "suspended");
+            g_assert_cmpstr(identity_state, ==, "not-read-while-suspended");
+            g_assert_null(g_variant_lookup_value(properties, "pci-vendor-id", NULL));
+            g_assert_null(g_variant_lookup_value(properties, "pci-device-id", NULL));
+        } else if (g_strcmp0(id, "drm:card1") == 0) {
+            saw_active = TRUE;
+            g_assert_cmpstr(runtime, ==, "active");
+            g_assert_cmpstr(identity_state, ==, "available");
+            guint16 vendor = 0U, device = 0U;
+            gboolean boot_vga = FALSE;
+            g_assert_true(g_variant_lookup(properties, "pci-vendor-id", "q",
+                                           &vendor));
+            g_assert_true(g_variant_lookup(properties, "pci-device-id", "q",
+                                           &device));
+            g_assert_cmpuint(vendor, ==, 0x8086U);
+            g_assert_cmpuint(device, ==, 0x1234U);
+            g_assert_true(g_variant_lookup(properties, "boot-vga", "b",
+                                           &boot_vga));
+            g_assert_true(boot_vga);
+        }
+        g_variant_unref(properties);
+    }
+    g_assert_true(saw_suspended);
+    g_assert_true(saw_active);
+    g_variant_unref(devices);
+    g_variant_unref(reply);
+
+    reply = call_method(fixture, "GetCapabilities", g_variant_new("()"),
+                        &error);
+    g_assert_no_error(error);
+    GVariant *capabilities = g_variant_get_child_value(reply, 0);
+    gboolean graphics_capability = FALSE;
+    g_variant_iter_init(&iter, capabilities);
+    while (g_variant_iter_next(&iter, "&s", &id))
+        if (g_strcmp0(id, "graphics.drm-enumeration") == 0)
+            graphics_capability = TRUE;
+    g_assert_true(graphics_capability);
+    g_variant_unref(capabilities);
+    g_variant_unref(reply);
+}
+
+static void test_display_backlight_observations(
+    struct test_fixture *fixture, gconstpointer data)
+{
+    (void)data;
+    mc_service_unregister(fixture->service);
+    fixture->service = NULL;
+    write_fixture_file(fixture->sysfs_root,
+        "class/backlight/intel_backlight/brightness", "50\n");
+    write_fixture_file(fixture->sysfs_root,
+        "class/backlight/intel_backlight/max_brightness", "100\n");
+    write_fixture_file(fixture->sysfs_root,
+        "class/backlight/bad/brightness", "101\n");
+    write_fixture_file(fixture->sysfs_root,
+        "class/backlight/bad/max_brightness", "100\n");
+    write_fixture_file(fixture->sysfs_root,
+        "class/backlight/zero/brightness", "0\n");
+    write_fixture_file(fixture->sysfs_root,
+        "class/backlight/zero/max_brightness", "0\n");
+    write_fixture_file(fixture->sysfs_root,
+        "class/leds/smc::kbd_backlight/brightness", "2\n");
+    write_fixture_file(fixture->sysfs_root,
+        "class/leds/smc::kbd_backlight/max_brightness", "8\n");
+    const struct mc_service_options options = {
+        .platform_snapshot_max_age_us = 2 * G_USEC_PER_SEC,
+        .platform_refresh_interval_ms = 100U
+    };
+    GError *error = NULL;
+    fixture->service = mc_service_register_with_options(fixture->connection,
+        &fixture->roots, &options, &error);
+    g_assert_no_error(error);
+    g_assert_nonnull(fixture->service);
+
+    GVariant *reply = call_method(fixture, "GetDisplayStatus",
+                                  g_variant_new("()"), &error);
+    g_assert_no_error(error);
+    GVariant *status = g_variant_get_child_value(reply, 0U);
+    const gchar *snapshot_state = NULL;
+    g_assert_true(g_variant_lookup(status, "snapshot-state", "&s",
+                                   &snapshot_state));
+    g_assert_cmpstr(snapshot_state, ==, "fresh");
+    GVariant *backlights = g_variant_lookup_value(status, "backlights",
+                                                   G_VARIANT_TYPE("a(sa{sv})"));
+    GVariant *keyboards = g_variant_lookup_value(status, "keyboard-backlights",
+                                                  G_VARIANT_TYPE("a(sa{sv})"));
+    g_assert_nonnull(backlights);
+    g_assert_nonnull(keyboards);
+    g_assert_cmpuint(g_variant_n_children(backlights), ==, 1U);
+    g_assert_cmpuint(g_variant_n_children(keyboards), ==, 1U);
+    const gchar *id = NULL;
+    GVariant *properties = NULL;
+    g_variant_get_child(backlights, 0U, "(&s@a{sv})", &id, &properties);
+    g_assert_cmpstr(id, ==, "backlight:intel_backlight");
+    guint64 current = 0U, maximum = 0U;
+    gdouble percentage = 0.0;
+    g_assert_true(g_variant_lookup(properties, "current", "t", &current));
+    g_assert_true(g_variant_lookup(properties, "maximum", "t", &maximum));
+    g_assert_true(g_variant_lookup(properties, "percentage", "d",
+                                   &percentage));
+    g_assert_cmpuint(current, ==, 50U);
+    g_assert_cmpuint(maximum, ==, 100U);
+    g_assert_cmpfloat(percentage, ==, 50.0);
+    g_variant_unref(properties);
+    g_variant_get_child(keyboards, 0U, "(&s@a{sv})", &id, &properties);
+    g_assert_cmpstr(id, ==, "keyboard-backlight:smc::kbd_backlight");
+    g_variant_unref(properties);
+    g_variant_unref(backlights);
+    g_variant_unref(keyboards);
+    g_variant_unref(status);
+    g_variant_unref(reply);
+
+    reply = call_method(fixture, "GetCapabilities", g_variant_new("()"),
+                        &error);
+    g_assert_no_error(error);
+    GVariant *capabilities = g_variant_get_child_value(reply, 0U);
+    gboolean has_backlight = FALSE, has_keyboard = FALSE;
+    GVariantIter iter;
+    const gchar *capability = NULL;
+    g_variant_iter_init(&iter, capabilities);
+    while (g_variant_iter_next(&iter, "&s", &capability)) {
+        if (g_strcmp0(capability, "display.backlight-read") == 0)
+            has_backlight = TRUE;
+        if (g_strcmp0(capability, "display.keyboard-backlight-read") == 0)
+            has_keyboard = TRUE;
+    }
+    g_assert_true(has_backlight);
+    g_assert_true(has_keyboard);
+    g_variant_unref(capabilities);
+    g_variant_unref(reply);
+}
+
+static void test_malformed_and_unsupported_calls(
+    struct test_fixture *fixture, gconstpointer data)
+{
+    (void)data;
+    GError *error = NULL;
+    GVariant *reply = call_method(fixture, "GetVersion",
+                                  g_variant_new("(s)", "bad"), &error);
+    g_assert_null(reply);
+    g_assert_error(error, G_DBUS_ERROR, G_DBUS_ERROR_INVALID_ARGS);
+    g_clear_error(&error);
+    reply = call_method(fixture, "SetGraphicsPolicy",
+                        g_variant_new("(s)", "hybrid"), &error);
+    g_assert_null(reply);
+    g_assert_error(error, G_DBUS_ERROR, G_DBUS_ERROR_UNKNOWN_METHOD);
+    g_clear_error(&error);
+}
+
+static GVariant *switcheroo_properties(guint32 declared_count,
+                                      const gchar *const *environment,
+                                      gsize environment_count)
+{
+    GVariantBuilder environment_builder;
+    g_variant_builder_init(&environment_builder, G_VARIANT_TYPE("as"));
+    for (gsize i = 0; i < environment_count; i++)
+        g_variant_builder_add(&environment_builder, "s", environment[i]);
+
+    GVariantBuilder gpu;
+    g_variant_builder_init(&gpu, G_VARIANT_TYPE("a{sv}"));
+    g_variant_builder_add(&gpu, "{sv}", "Name",
+                          g_variant_new_string("Synthetic Discrete GPU"));
+    g_variant_builder_add(&gpu, "{sv}", "Environment",
+                          g_variant_builder_end(&environment_builder));
+    g_variant_builder_add(&gpu, "{sv}", "Default",
+                          g_variant_new_boolean(FALSE));
+    GVariantBuilder gpus;
+    g_variant_builder_init(&gpus, G_VARIANT_TYPE("a(a{sv})"));
+    g_variant_builder_add(&gpus, "(@a{sv})", g_variant_builder_end(&gpu));
+
+    GVariantBuilder properties;
+    g_variant_builder_init(&properties, G_VARIANT_TYPE("a{sv}"));
+    g_variant_builder_add(&properties, "{sv}", "NumGPUs",
+                          g_variant_new_uint32(declared_count));
+    g_variant_builder_add(&properties, "{sv}", "GPUs",
+                          g_variant_builder_end(&gpus));
+    return g_variant_ref_sink(g_variant_builder_end(&properties));
+}
+
+static const gchar switcheroo_mock_xml[] =
+    "<node><interface name='net.hadess.SwitcherooControl'>"
+    "<property name='NumGPUs' type='u' access='read'/>"
+    "<property name='GPUs' type='a(a{sv})' access='read'/>"
+    "</interface></node>";
+
+static GVariant *switcheroo_mock_get_property(GDBusConnection *connection,
+    const gchar *sender, const gchar *object_path, const gchar *interface_name,
+    const gchar *property_name, GError **error, gpointer user_data)
+{
+    (void)connection;
+    (void)sender;
+    (void)object_path;
+    (void)interface_name;
+    (void)error;
+    (void)user_data;
+    if (g_strcmp0(property_name, "NumGPUs") == 0)
+        return g_variant_ref_sink(g_variant_new_uint32(1U));
+    if (g_strcmp0(property_name, "GPUs") == 0) {
+        GVariantBuilder environment;
+        g_variant_builder_init(&environment, G_VARIANT_TYPE("as"));
+        g_variant_builder_add(&environment, "s", "DRI_PRIME");
+        g_variant_builder_add(&environment, "s", "pci-0000_01_00_0");
+        GVariantBuilder gpu;
+        g_variant_builder_init(&gpu, G_VARIANT_TYPE("a{sv}"));
+        g_variant_builder_add(&gpu, "{sv}", "Name",
+                              g_variant_new_string("Synthetic GPU"));
+        g_variant_builder_add(&gpu, "{sv}", "Environment",
+                              g_variant_builder_end(&environment));
+        g_variant_builder_add(&gpu, "{sv}", "Default",
+                              g_variant_new_boolean(FALSE));
+        GVariantBuilder gpus;
+        g_variant_builder_init(&gpus, G_VARIANT_TYPE("a(a{sv})"));
+        g_variant_builder_add(&gpus, "(@a{sv})",
+                              g_variant_builder_end(&gpu));
+        return g_variant_ref_sink(g_variant_builder_end(&gpus));
+    }
+    return NULL;
+}
+
+static void start_switcheroo_mock(GDBusConnection *connection,
+                                 guint *registration_id,
+                                 GDBusNodeInfo **node_info)
+{
+    GError *error = NULL;
+    GVariant *reply = g_dbus_connection_call_sync(connection,
+        "org.freedesktop.DBus", "/org/freedesktop/DBus",
+        "org.freedesktop.DBus", "RequestName",
+        g_variant_new("(su)", "net.hadess.SwitcherooControl", 0U),
+        G_VARIANT_TYPE("(u)"), G_DBUS_CALL_FLAGS_NONE, 1000, NULL, &error);
+    g_assert_no_error(error);
+    guint32 request_result = 0U;
+    g_variant_get(reply, "(u)", &request_result);
+    g_assert_cmpuint(request_result, ==, 1U);
+    g_variant_unref(reply);
+
+    *node_info = g_dbus_node_info_new_for_xml(switcheroo_mock_xml, &error);
+    g_assert_no_error(error);
+    static const GDBusInterfaceVTable vtable = {
+        .get_property = switcheroo_mock_get_property
+    };
+    *registration_id = g_dbus_connection_register_object(connection,
+        "/net/hadess/SwitcherooControl", (*node_info)->interfaces[0],
+        &vtable, NULL, NULL, &error);
+    g_assert_no_error(error);
+    g_assert_cmpuint(*registration_id, !=, 0U);
+}
+
+static void stop_switcheroo_mock(GDBusConnection *connection,
+                                 guint registration_id,
+                                 GDBusNodeInfo *node_info)
+{
+    g_dbus_connection_unregister_object(connection, registration_id);
+    (void)g_dbus_connection_call_sync(connection, "org.freedesktop.DBus",
+        "/org/freedesktop/DBus", "org.freedesktop.DBus", "ReleaseName",
+        g_variant_new("(s)", "net.hadess.SwitcherooControl"),
+        G_VARIANT_TYPE("(u)"), G_DBUS_CALL_FLAGS_NONE, 1000, NULL, NULL);
+    g_dbus_node_info_unref(node_info);
+}
+
+static gboolean graphics_reply_has_switcheroo(GVariant *reply)
+{
+    GVariant *devices = g_variant_get_child_value(reply, 0U);
+    gboolean found = FALSE;
+    GVariantIter iter;
+    const gchar *id = NULL;
+    GVariant *properties = NULL;
+    g_variant_iter_init(&iter, devices);
+    while (g_variant_iter_next(&iter, "(&s@a{sv})", &id, &properties)) {
+        if (g_str_has_prefix(id, "switcheroo:")) {
+            const gchar *name = NULL;
+            const gchar *state = NULL;
+            g_assert_true(g_variant_lookup(properties, "gpu-name", "&s", &name));
+            g_assert_cmpstr(name, ==, "Synthetic GPU");
+            g_assert_true(g_variant_lookup(properties, "snapshot-state", "&s",
+                                            &state));
+            GVariant *environment = g_variant_lookup_value(properties,
+                "launch-environment", G_VARIANT_TYPE("a(ss)"));
+            g_assert_nonnull(environment);
+            const gchar *key = NULL, *value = NULL;
+            g_variant_get_child(environment, 0U, "(&s&s)", &key, &value);
+            g_assert_cmpstr(key, ==, "DRI_PRIME");
+            g_assert_cmpstr(value, ==, "pci-0000_01_00_0");
+            g_variant_unref(environment);
+            found = g_strcmp0(state, "fresh") == 0;
+        }
+        g_variant_unref(properties);
+    }
+    g_variant_unref(devices);
+    return found;
+}
+
+static gboolean graphics_reply_has_stale_switcheroo(GVariant *reply)
+{
+    GVariant *devices = g_variant_get_child_value(reply, 0U);
+    gboolean found_stale = FALSE;
+    GVariantIter iter;
+    const gchar *id = NULL;
+    GVariant *properties = NULL;
+    g_variant_iter_init(&iter, devices);
+    while (g_variant_iter_next(&iter, "(&s@a{sv})", &id, &properties)) {
+        if (g_str_has_prefix(id, "switcheroo:")) {
+            const gchar *state = NULL;
+            guint64 age = 0U;
+            g_assert_true(g_variant_lookup(properties, "snapshot-state", "&s",
+                                            &state));
+            g_assert_true(g_variant_lookup(properties, "snapshot-age-usec", "t",
+                                            &age));
+            found_stale = g_strcmp0(state, "stale") == 0 &&
+                          age > 2U * G_USEC_PER_SEC;
+        }
+        g_variant_unref(properties);
+    }
+    g_variant_unref(devices);
+    return found_stale;
+}
+
+static void test_switcheroo_dbus_provider(struct test_fixture *fixture,
+                                          gconstpointer data)
+{
+    (void)data;
+    if (g_getenv("MC_SKIP_PROVIDER_DBUS")) {
+        g_test_skip("Private GDBus Properties.GetAll triggers a 140-byte GLib/GIO worker-thread LeakSanitizer report in this host runtime; the provider parser remains sanitizer-tested");
+        return;
+    }
+    GVariant *initial = call_method(fixture, "GetVersion",
+                                   g_variant_new("()"), NULL);
+    g_assert_nonnull(initial);
+    g_variant_unref(initial);
+    mc_service_unregister(fixture->service);
+    fixture->service = NULL;
+    guint provider_registration = 0U;
+    GDBusNodeInfo *provider_node = NULL;
+    start_switcheroo_mock(fixture->connection, &provider_registration,
+                          &provider_node);
+
+    const struct mc_service_options options = {
+        .platform_snapshot_max_age_us = 2 * G_USEC_PER_SEC,
+        .platform_refresh_interval_ms = 100U
+    };
+    GError *error = NULL;
+    fixture->service = mc_service_register_with_options(fixture->connection,
+        &fixture->roots, &options, &error);
+    g_assert_no_error(error);
+    g_assert_nonnull(fixture->service);
+
+    gboolean found = FALSE;
+    gint64 deadline = g_get_monotonic_time() + 3 * G_USEC_PER_SEC;
+    while (!found && g_get_monotonic_time() < deadline) {
+        GVariant *reply = call_method(fixture, "GetGraphicsDevices",
+                                      g_variant_new("()"), &error);
+        g_assert_no_error(error);
+        g_assert_nonnull(reply);
+        found = graphics_reply_has_switcheroo(reply);
+        g_variant_unref(reply);
+        if (!found) g_usleep(10000U);
+    }
+    g_assert_true(found);
+
+    GVariant *reply = call_method(fixture, "GetCapabilities",
+                                  g_variant_new("()"), &error);
+    g_assert_no_error(error);
+    GVariant *capabilities = g_variant_get_child_value(reply, 0U);
+    gboolean launch_capability = FALSE;
+    GVariantIter iter;
+    const gchar *capability = NULL;
+    g_variant_iter_init(&iter, capabilities);
+    while (g_variant_iter_next(&iter, "&s", &capability))
+        if (g_strcmp0(capability, "graphics.switcheroo-launch-metadata") == 0)
+            launch_capability = TRUE;
+    g_assert_true(launch_capability);
+    g_variant_unref(capabilities);
+    g_variant_unref(reply);
+
+    stop_switcheroo_mock(fixture->connection, provider_registration,
+                         provider_node);
+    gint64 stale_deadline = g_get_monotonic_time() +
+                            2200 * G_TIME_SPAN_MILLISECOND;
+    while (g_get_monotonic_time() < stale_deadline) {
+        while (g_main_context_iteration(g_main_context_default(), FALSE)) {}
+        g_usleep(10000U);
+    }
+    reply = call_method(fixture, "GetGraphicsDevices", g_variant_new("()"),
+                        &error);
+    g_assert_no_error(error);
+    g_assert_true(graphics_reply_has_stale_switcheroo(reply));
+    g_variant_unref(reply);
+    reply = call_method(fixture, "GetCapabilities", g_variant_new("()"),
+                        &error);
+    g_assert_no_error(error);
+    capabilities = g_variant_get_child_value(reply, 0U);
+    launch_capability = FALSE;
+    g_variant_iter_init(&iter, capabilities);
+    while (g_variant_iter_next(&iter, "&s", &capability))
+        if (g_strcmp0(capability, "graphics.switcheroo-launch-metadata") == 0)
+            launch_capability = TRUE;
+    g_assert_false(launch_capability);
+    g_variant_unref(capabilities);
+    g_variant_unref(reply);
+
+    start_switcheroo_mock(fixture->connection, &provider_registration,
+                          &provider_node);
+    found = FALSE;
+    deadline = g_get_monotonic_time() + 3 * G_USEC_PER_SEC;
+    while (!found && g_get_monotonic_time() < deadline) {
+        reply = call_method(fixture, "GetGraphicsDevices",
+                            g_variant_new("()"), &error);
+        g_assert_no_error(error);
+        found = graphics_reply_has_switcheroo(reply);
+        g_variant_unref(reply);
+        if (!found) g_usleep(10000U);
+    }
+    g_assert_true(found);
+
+    mc_service_unregister(fixture->service);
+    fixture->service = NULL;
+    stop_switcheroo_mock(fixture->connection, provider_registration,
+                         provider_node);
+    g_assert_true(g_dbus_connection_flush_sync(fixture->connection, NULL,
+                                               &error));
+    g_assert_no_error(error);
+    for (guint i = 0; i < 10U; i++) {
+        while (g_main_context_iteration(g_main_context_default(), FALSE)) {}
+        g_usleep(10000U);
+    }
+}
+
+static void test_switcheroo_parsing(void)
+{
+    const gchar *environment[] = {"DRI_PRIME", "pci-0000_01_00_0"};
+    GVariant *raw = switcheroo_properties(1U, environment,
+                                          G_N_ELEMENTS(environment));
+    GError *error = NULL;
+    GVariant *devices = mc_switcheroo_devices(raw, &error);
+    g_assert_no_error(error);
+    g_assert_nonnull(devices);
+    g_assert_true(g_variant_is_of_type(devices,
+                                      G_VARIANT_TYPE("a(sa{sv})")));
+    g_assert_cmpuint(g_variant_n_children(devices), ==, 1U);
+    const gchar *id = NULL;
+    GVariant *properties = NULL;
+    g_variant_get_child(devices, 0, "(&s@a{sv})", &id, &properties);
+    g_assert_cmpstr(id, ==, "switcheroo:0");
+    const gchar *name = NULL;
+    const gchar *provider = NULL;
+    gboolean is_default = TRUE;
+    g_assert_true(g_variant_lookup(properties, "gpu-name", "&s", &name));
+    g_assert_cmpstr(name, ==, "Synthetic Discrete GPU");
+    g_assert_true(g_variant_lookup(properties, "provider", "&s", &provider));
+    g_assert_cmpstr(provider, ==, "switcheroo-control");
+    g_assert_true(g_variant_lookup(properties, "is-default", "b", &is_default));
+    g_assert_false(is_default);
+    GVariant *pairs = g_variant_lookup_value(properties, "launch-environment",
+                                               G_VARIANT_TYPE("a(ss)"));
+    g_assert_nonnull(pairs);
+    const gchar *key = NULL, *value = NULL;
+    g_variant_get_child(pairs, 0, "(&s&s)", &key, &value);
+    g_assert_cmpstr(key, ==, "DRI_PRIME");
+    g_assert_cmpstr(value, ==, "pci-0000_01_00_0");
+    g_variant_unref(pairs);
+    g_variant_unref(properties);
+    g_variant_unref(devices);
+    g_variant_unref(raw);
+
+    raw = switcheroo_properties(2U, environment,
+                                G_N_ELEMENTS(environment));
+    devices = mc_switcheroo_devices(raw, &error);
+    g_assert_null(devices);
+    g_assert_error(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA);
+    g_clear_error(&error);
+    g_variant_unref(raw);
+
+    const gchar *odd_environment[] = {"DRI_PRIME"};
+    raw = switcheroo_properties(1U, odd_environment,
+                                G_N_ELEMENTS(odd_environment));
+    devices = mc_switcheroo_devices(raw, &error);
+    g_assert_null(devices);
+    g_assert_error(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA);
+    g_clear_error(&error);
+    g_variant_unref(raw);
+}
+
+static const gchar upower_mock_xml[] =
+    "<node><interface name='org.freedesktop.UPower'>"
+    "<property name='OnBattery' type='b' access='read'/>"
+    "<property name='DisplayDevice' type='o' access='read'/>"
+    "</interface><interface name='org.freedesktop.UPower.Device'>"
+    "<property name='IsPresent' type='b' access='read'/>"
+    "<property name='Percentage' type='d' access='read'/>"
+    "<property name='State' type='u' access='read'/>"
+    "<property name='EnergyFull' type='d' access='read'/>"
+    "</interface></node>";
+
+struct upower_mock_object { gboolean root; };
+
+static GVariant *upower_mock_get_property(GDBusConnection *connection,
+    const gchar *sender, const gchar *object_path, const gchar *interface_name,
+    const gchar *property_name, GError **error, gpointer user_data)
+{
+    (void)connection; (void)sender; (void)object_path; (void)interface_name;
+    (void)error;
+    struct upower_mock_object *object = user_data;
+    if (object->root && g_strcmp0(property_name, "OnBattery") == 0)
+        return g_variant_ref_sink(g_variant_new_boolean(TRUE));
+    if (object->root && g_strcmp0(property_name, "DisplayDevice") == 0)
+        return g_variant_ref_sink(g_variant_new_object_path(
+            "/org/freedesktop/UPower/devices/DisplayDevice"));
+    if (!object->root && g_strcmp0(property_name, "IsPresent") == 0)
+        return g_variant_ref_sink(g_variant_new_boolean(TRUE));
+    if (!object->root && g_strcmp0(property_name, "Percentage") == 0)
+        return g_variant_ref_sink(g_variant_new_double(81.25));
+    if (!object->root && g_strcmp0(property_name, "State") == 0)
+        return g_variant_ref_sink(g_variant_new_uint32(2U));
+    if (!object->root && g_strcmp0(property_name, "EnergyFull") == 0)
+        return g_variant_ref_sink(g_variant_new_double(70.0));
+    return NULL;
+}
+
+static void start_upower_mock(GDBusConnection *connection,
+                              guint registrations[2],
+                              GDBusNodeInfo **node_info)
 {
     GError *error = NULL;
     GVariant *reply = g_dbus_connection_call_sync(connection,

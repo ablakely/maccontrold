@@ -10,7 +10,7 @@ static void test_typed_snapshot_and_geometry(void)
         output_names, 100, 100
     }};
     const McTopologyOutput outputs[] = {{
-        "DP-1", 1, 0, TRUE, "mode60", "GPU0"
+        "DP-1", 1, 0, TRUE, "mode60", "GPU0", "non-identity"
     }};
     const McTopologyMode modes[] = {{
         "mode60", 1920, 1080, 148500000, 2200, 1125
@@ -63,6 +63,10 @@ static void test_typed_snapshot_and_geometry(void)
     GVariant *rate = g_variant_lookup_value(mode_properties, "refresh-hz",
                                              G_VARIANT_TYPE_DOUBLE);
     g_assert_cmpfloat_with_epsilon(g_variant_get_double(rate), 60.0, 0.01);
+    GVariant *transform = g_variant_lookup_value(output_properties,
+        "current-transform-state", G_VARIANT_TYPE_STRING);
+    g_assert_cmpstr(g_variant_get_string(transform, NULL), ==, "non-identity");
+    g_variant_unref(transform);
     g_variant_unref(rate);
     g_variant_unref(mode_properties);
     g_variant_unref(mode_tuple);
@@ -83,7 +87,7 @@ static void test_identifier_limit(void)
     gchar name[MC_TOPOLOGY_NAME_MAX_BYTES + 1U];
     memset(name, 'o', sizeof(name) - 1U);
     name[sizeof(name) - 1U] = '\0';
-    const McTopologyOutput output = {name, 0, 0, FALSE, NULL, NULL};
+    const McTopologyOutput output = {name, 0, 0, FALSE, NULL, NULL, NULL};
     const McTopologyInput input = {NULL, 0, &output, 1, NULL, 0, NULL, 0, 0, 0};
     GError *error = NULL;
     g_assert_null(mc_topology_to_variant(&input, &error));
@@ -105,7 +109,7 @@ static void test_encoded_response_limit(void)
         g_snprintf(output_names[i], sizeof(output_names[i]), "output-%02zu", i);
         outputs[i] = (McTopologyOutput){output_names[i],
             MC_TOPOLOGY_MAX_MODES, (guint)(i * MC_TOPOLOGY_MAX_MODES),
-            FALSE, NULL, NULL};
+            FALSE, NULL, NULL, NULL};
     }
     const McTopologyInput input = {NULL, 0, outputs, G_N_ELEMENTS(outputs),
         modes, G_N_ELEMENTS(modes), NULL, 0, 0, 0};
