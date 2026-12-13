@@ -35,6 +35,25 @@ gdouble mc_topology_mode_rate_hz(const McTopologyMode *mode)
            ((gdouble)mode->h_total * (gdouble)mode->v_total);
 }
 
+gboolean mc_topology_reported_dpi(const McTopologyMonitor *monitor,
+                                  gdouble *dpi_x, gdouble *dpi_y)
+{
+    if (!monitor || !dpi_x || !dpi_y || !monitor->width || !monitor->height ||
+        !monitor->physical_width_mm || !monitor->physical_height_mm)
+        return FALSE;
+    gdouble x = (gdouble)monitor->width * 25.4 /
+                (gdouble)monitor->physical_width_mm;
+    gdouble y = (gdouble)monitor->height * 25.4 /
+                (gdouble)monitor->physical_height_mm;
+    /* Reject nonsensical DDX/EDID sizes; preserve raw geometry separately. */
+    if (!isfinite(x) || !isfinite(y) || x < 20.0 || x > 1000.0 ||
+        y < 20.0 || y > 1000.0)
+        return FALSE;
+    *dpi_x = x;
+    *dpi_y = y;
+    return TRUE;
+}
+
 gboolean mc_topology_validate(const McTopologyInput *input, GError **error)
 {
     if (!input || input->monitor_count > MC_TOPOLOGY_MAX_MONITORS ||

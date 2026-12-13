@@ -7,7 +7,7 @@ static void test_typed_snapshot_and_geometry(void)
     const gchar *output_names[] = {"DP-1"};
     const McTopologyMonitor monitors[] = {{
         "Monitor-0", -100, 0, 100, 100, TRUE, TRUE, 90, TRUE, FALSE, 1,
-        output_names
+        output_names, 100, 100
     }};
     const McTopologyOutput outputs[] = {{
         "DP-1", 1, 0, TRUE, "mode60", "GPU0"
@@ -33,6 +33,18 @@ static void test_typed_snapshot_and_geometry(void)
                                                      G_VARIANT_TYPE_UINT32);
     g_assert_cmpint(g_variant_get_int32(screen_x), ==, -100);
     g_assert_cmpuint(g_variant_get_uint32(screen_width), ==, 100U);
+    GVariant *monitor_tuple = g_variant_get_child_value(monitor_array, 0);
+    GVariant *monitor_properties = g_variant_get_child_value(monitor_tuple, 1);
+    GVariant *physical_width = g_variant_lookup_value(monitor_properties,
+        "reported-physical-width-mm", G_VARIANT_TYPE_UINT32);
+    GVariant *estimated_dpi = g_variant_lookup_value(monitor_properties,
+        "estimated-dpi-x", G_VARIANT_TYPE_DOUBLE);
+    g_assert_cmpuint(g_variant_get_uint32(physical_width), ==, 100U);
+    g_assert_cmpfloat_with_epsilon(g_variant_get_double(estimated_dpi), 25.4, 0.001);
+    g_variant_unref(estimated_dpi);
+    g_variant_unref(physical_width);
+    g_variant_unref(monitor_properties);
+    g_variant_unref(monitor_tuple);
     GVariant *randr_major = g_variant_lookup_value(snapshot, "randr-major",
                                                     G_VARIANT_TYPE_UINT32);
     GVariant *randr_minor = g_variant_lookup_value(snapshot, "randr-minor",

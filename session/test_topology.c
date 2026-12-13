@@ -8,9 +8,9 @@ static void test_valid_clones_and_modes(void)
     const gchar *builtin_output[] = {"eDP-1"};
     const McTopologyMonitor monitors[] = {
         {"Built-in", 0, 0, 2880, 1800, TRUE, TRUE, 0, FALSE, FALSE, 1,
-         builtin_output},
+         builtin_output, 0, 0},
         {"Projector", 2880, 0, 1920, 1080, TRUE, FALSE, 90, FALSE, FALSE, 2,
-         clone_outputs}
+         clone_outputs, 0, 0}
     };
     const McTopologyOutput outputs[] = {
         {"eDP-1", 1, 0, TRUE, "2880x1800", NULL},
@@ -37,7 +37,7 @@ static void test_missing_edid_does_not_affect_topology(void)
     const gchar *output_name[] = {"DP-1"};
     const McTopologyMonitor monitor = {"Monitor-0", -1920, 0, 1920, 1080,
                                        TRUE, FALSE, 0, FALSE, FALSE, 1,
-                                       output_name};
+                                       output_name, 0, 0};
     const McTopologyOutput output = {"DP-1", 0, 0, FALSE, NULL, NULL};
     McTopologyInput input = {&monitor, 1, &output, 1, NULL, 0, NULL, 0, 0, 0};
     GError *error = NULL;
@@ -56,8 +56,8 @@ static void assert_invalid(const McTopologyInput *input)
 static void test_reject_bad_names_and_counts(void)
 {
     McTopologyMonitor dup_monitors[] = {
-        {"same", 0, 0, 100, 100, TRUE, FALSE, 0, FALSE, FALSE, 1, NULL},
-        {"same", 100, 0, 100, 100, TRUE, FALSE, 0, FALSE, FALSE, 1, NULL}
+        {"same", 0, 0, 100, 100, TRUE, FALSE, 0, FALSE, FALSE, 1, NULL, 0, 0},
+        {"same", 100, 0, 100, 100, TRUE, FALSE, 0, FALSE, FALSE, 1, NULL, 0, 0}
     };
     McTopologyInput input = {dup_monitors, 2, NULL, 0, NULL, 0, NULL, 0, 0, 0};
     assert_invalid(&input);
@@ -75,7 +75,7 @@ static void test_reject_bad_names_and_counts(void)
 static void test_reject_bad_geometry_and_rates(void)
 {
     McTopologyMonitor monitor = {"overflow", G_MAXINT - 2, 0, 100, 10,
-                                 TRUE, FALSE, 0, FALSE, FALSE, 1, NULL};
+                                 TRUE, FALSE, 0, FALSE, FALSE, 1, NULL, 0, 0};
     McTopologyInput input = {&monitor, 1, NULL, 0, NULL, 0, NULL, 0, 0, 0};
     assert_invalid(&input);
     McTopologyMode bad = {"bad-rate", 100, 100, G_MAXUINT64,
@@ -91,7 +91,7 @@ static void test_reject_dangling_topology_references(void)
     const gchar *missing_output[] = {"HDMI-9"};
     const McTopologyMonitor monitor = {"Display", 0, 0, 800, 600, TRUE,
                                        FALSE, 0, FALSE, FALSE, 1,
-                                       missing_output};
+                                       missing_output, 0, 0};
     const McTopologyOutput output = {"DP-1", 1, 0, FALSE, NULL, "GPU-missing"};
     const McTopologyProvider provider = {"GPU0"};
     McTopologyInput input = {&monitor, 1, &output, 1, NULL, 0,
@@ -99,7 +99,7 @@ static void test_reject_dangling_topology_references(void)
     assert_invalid(&input);
     const gchar *known_output[] = {"DP-1"};
     McTopologyMonitor valid_monitor = {"Display", 0, 0, 800, 600, TRUE,
-                                       FALSE, 0, FALSE, FALSE, 1, known_output};
+                                       FALSE, 0, FALSE, FALSE, 1, known_output, 0, 0};
     input.monitors = &valid_monitor;
     assert_invalid(&input);
 }
@@ -108,7 +108,7 @@ static void test_reject_invalid_observed_modes_and_rotation(void)
 {
     const gchar *outputs[] = {"DP-1"};
     McTopologyMonitor monitor = {"Display", 0, 0, 1024, 768, TRUE,
-        FALSE, 45, FALSE, FALSE, 1, outputs};
+        FALSE, 45, FALSE, FALSE, 1, outputs, 0, 0};
     McTopologyOutput output = {"DP-1", 1, 0, TRUE, "missing", NULL};
     const McTopologyMode mode = {"known", 1024, 768, 65000000, 1344, 806};
     McTopologyInput input = {&monitor, 1, &output, 1, &mode, 1, NULL, 0, 0, 0};
@@ -134,6 +134,20 @@ static void test_reject_invalid_observed_modes_and_rotation(void)
     assert_invalid(&input);
 }
 
+static void test_reported_physical_size_is_only_a_dpi_estimate(void)
+{
+    McTopologyMonitor monitor = {"Retina", 0, 0, 2880, 1800, TRUE, TRUE,
+        0, FALSE, FALSE, 1, NULL, 330, 206};
+    gdouble dpi_x = 0.0, dpi_y = 0.0;
+    g_assert_true(mc_topology_reported_dpi(&monitor, &dpi_x, &dpi_y));
+    g_assert_cmpfloat_with_epsilon(dpi_x, 221.6727, 0.01);
+    g_assert_cmpfloat_with_epsilon(dpi_y, 221.9417, 0.01);
+    monitor.physical_width_mm = 0;
+    g_assert_false(mc_topology_reported_dpi(&monitor, &dpi_x, &dpi_y));
+    monitor.physical_width_mm = 1;
+    g_assert_false(mc_topology_reported_dpi(&monitor, &dpi_x, &dpi_y));
+}
+
 int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
@@ -143,5 +157,6 @@ int main(int argc, char **argv)
     g_test_add_func("/topology/bad-geometry-rates", test_reject_bad_geometry_and_rates);
     g_test_add_func("/topology/dangling-references", test_reject_dangling_topology_references);
     g_test_add_func("/topology/invalid-observed-mode", test_reject_invalid_observed_modes_and_rotation);
+    g_test_add_func("/topology/reported-dpi-estimate", test_reported_physical_size_is_only_a_dpi_estimate);
     return g_test_run();
 }

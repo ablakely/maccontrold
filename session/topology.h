@@ -22,6 +22,8 @@ typedef struct {
     gboolean reflected_y;
     guint output_count;
     const gchar *const *output_names;
+    guint physical_width_mm;
+    guint physical_height_mm;
 } McTopologyMonitor;
 
 typedef struct {
@@ -61,5 +63,7 @@ typedef struct {
 
 gboolean mc_topology_validate(const McTopologyInput *input, GError **error);
 gdouble mc_topology_mode_rate_hz(const McTopologyMode *mode);
+gboolean mc_topology_reported_dpi(const McTopologyMonitor *monitor,
+                                  gdouble *dpi_x, gdouble *dpi_y);
 
 #endif

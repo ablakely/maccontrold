@@ -86,6 +86,8 @@ static gchar *find_mode_name(McXrandrSnapshot *snapshot,
 
 static gboolean append_monitor(McXrandrSnapshot *snapshot, const gchar *name,
                                gint x, gint y, guint width, guint height,
+                               guint physical_width_mm,
+                               guint physical_height_mm,
                                gboolean primary,
                                const RROutput *output_ids, gint output_count,
                                Rotation rotation,
@@ -118,7 +120,8 @@ static gboolean append_monitor(McXrandrSnapshot *snapshot, const gchar *name,
         stored_name, x, y, width, height, output_count > 0, primary,
         rotation_degrees(rotation), (rotation & RR_Reflect_X) != 0,
         (rotation & RR_Reflect_Y) != 0,
-        (guint)output_count, (const gchar *const *)names
+        (guint)output_count, (const gchar *const *)names,
+        physical_width_mm, physical_height_mm
     };
     snapshot->monitor_count++;
     return TRUE;
@@ -305,7 +308,9 @@ static gboolean collect_randr15_monitors(McXrandrSnapshot *snapshot,
         ok = monitor_rotation(display, resources, monitors[i].outputs,
                               monitors[i].noutput, &rotation, error);
         if (ok) ok = append_monitor(snapshot, name, monitors[i].x, monitors[i].y,
-            monitors[i].width, monitors[i].height, monitors[i].primary,
+            monitors[i].width, monitors[i].height,
+            (guint)MAX(monitors[i].mwidth, 0),
+            (guint)MAX(monitors[i].mheight, 0), monitors[i].primary,
             monitors[i].outputs,
             monitors[i].noutput, rotation, error);
         g_free(name);
@@ -326,7 +331,7 @@ static gboolean collect_crtc_fallback(McXrandrSnapshot *snapshot,
         if (crtc->mode != None && crtc->noutput > 0) {
             gchar *name = g_strdup_printf("crtc-%lu", resources->crtcs[i]);
             gboolean ok = name && append_monitor(snapshot, name, crtc->x,
-                crtc->y, crtc->width, crtc->height, FALSE, crtc->outputs,
+                crtc->y, crtc->width, crtc->height, 0, 0, FALSE, crtc->outputs,
                 crtc->noutput, crtc->rotation, error);
             g_free(name);
             XRRFreeCrtcInfo(crtc);

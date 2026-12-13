@@ -55,6 +55,21 @@ GVariant *mc_topology_to_variant(const McTopologyInput *topology,
                               g_variant_new_uint32(monitor->width));
         g_variant_builder_add(&properties, "{sv}", "height",
                               g_variant_new_uint32(monitor->height));
+        if (monitor->physical_width_mm && monitor->physical_height_mm) {
+            gdouble dpi_x = 0.0, dpi_y = 0.0;
+            g_variant_builder_add(&properties, "{sv}",
+                "reported-physical-width-mm",
+                g_variant_new_uint32(monitor->physical_width_mm));
+            g_variant_builder_add(&properties, "{sv}",
+                "reported-physical-height-mm",
+                g_variant_new_uint32(monitor->physical_height_mm));
+            if (mc_topology_reported_dpi(monitor, &dpi_x, &dpi_y)) {
+                g_variant_builder_add(&properties, "{sv}", "estimated-dpi-x",
+                                      g_variant_new_double(dpi_x));
+                g_variant_builder_add(&properties, "{sv}", "estimated-dpi-y",
+                                      g_variant_new_double(dpi_y));
+            }
+        }
         g_variant_builder_add(&properties, "{sv}", "active",
                               g_variant_new_boolean(monitor->active));
         g_variant_builder_add(&properties, "{sv}", "primary",
