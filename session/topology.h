@@ -16,6 +16,7 @@ typedef struct {
     guint width;
     guint height;
     gboolean active;
+    gboolean primary;
     guint rotation_degrees;
     gboolean reflected_x;
     gboolean reflected_y;
@@ -54,6 +55,8 @@ typedef struct {
     gsize mode_count;
     const McTopologyProvider *providers;
     gsize provider_count;
+    guint randr_major;
+    guint randr_minor;
 } McTopologyInput;
 
 gboolean mc_topology_validate(const McTopologyInput *input, GError **error);

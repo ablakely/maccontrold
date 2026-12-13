@@ -47,8 +47,11 @@ gboolean mc_topology_validate(const McTopologyInput *input, GError **error)
         (input->provider_count && !input->providers) ||
         (input->mode_count && !input->modes))
         return fail(error, "Topology array is missing");
+    if (input->randr_major == 0U && input->randr_minor != 0U)
+        return fail(error, "RandR version is incomplete");
 
     const gchar *monitor_names[MC_TOPOLOGY_MAX_MONITORS];
+    guint primary_count = 0U;
     for (gsize i = 0; i < input->monitor_count; i++) {
         const McTopologyMonitor *m = &input->monitors[i];
         if (!valid_name(m->name) || m->width > G_MAXINT || m->height > G_MAXINT ||
@@ -56,7 +59,8 @@ gboolean mc_topology_validate(const McTopologyInput *input, GError **error)
              m->rotation_degrees != 180U && m->rotation_degrees != 270U) ||
             m->output_count > MC_TOPOLOGY_MAX_OUTPUTS ||
             (m->output_count && !m->output_names) ||
-            (m->active && (!m->width || !m->height || !m->output_count)))
+            (m->active && (!m->width || !m->height || !m->output_count)) ||
+            (m->primary && !m->active))
             return fail(error, "Monitor has invalid identity or geometry");
         if ((gint64)m->x + m->width > G_MAXINT ||
             (gint64)m->y + m->height > G_MAXINT ||
@@ -64,6 +68,7 @@ gboolean mc_topology_validate(const McTopologyInput *input, GError **error)
             (gint64)m->y + m->height < G_MININT)
             return fail(error, "Monitor geometry overflows signed coordinates");
         monitor_names[i] = m->name;
+        if (m->primary) primary_count++;
         for (gsize j = 0; j < m->output_count; j++) {
             if (!valid_name(m->output_names[j]))
                 return fail(error, "Monitor has an invalid output reference");
@@ -74,6 +79,8 @@ gboolean mc_topology_validate(const McTopologyInput *input, GError **error)
     }
     if (!unique_names(monitor_names, input->monitor_count))
         return fail(error, "Monitor names are duplicated");
+    if (primary_count > 1U)
+        return fail(error, "Multiple primary monitors are reported");
 
     const gchar *output_names[MC_TOPOLOGY_MAX_OUTPUTS];
     for (gsize i = 0; i < input->output_count; i++) {

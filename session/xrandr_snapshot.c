@@ -17,6 +17,8 @@ struct _McXrandrSnapshot {
     gint monitor_count;
     gint output_count;
     gint mode_count;
+    guint randr_major;
+    guint randr_minor;
 };
 
 static gboolean snapshot_error(GError **error, const gchar *message)
@@ -84,6 +86,7 @@ static gchar *find_mode_name(McXrandrSnapshot *snapshot,
 
 static gboolean append_monitor(McXrandrSnapshot *snapshot, const gchar *name,
                                gint x, gint y, guint width, guint height,
+                               gboolean primary,
                                const RROutput *output_ids, gint output_count,
                                Rotation rotation,
                                GError **error)
@@ -112,7 +115,7 @@ static gboolean append_monitor(McXrandrSnapshot *snapshot, const gchar *name,
     }
     snapshot->monitor_output_names[index] = names;
     snapshot->monitors[index] = (McTopologyMonitor){
-        stored_name, x, y, width, height, output_count > 0,
+        stored_name, x, y, width, height, output_count > 0, primary,
         rotation_degrees(rotation), (rotation & RR_Reflect_X) != 0,
         (rotation & RR_Reflect_Y) != 0,
         (guint)output_count, (const gchar *const *)names
@@ -302,7 +305,8 @@ static gboolean collect_randr15_monitors(McXrandrSnapshot *snapshot,
         ok = monitor_rotation(display, resources, monitors[i].outputs,
                               monitors[i].noutput, &rotation, error);
         if (ok) ok = append_monitor(snapshot, name, monitors[i].x, monitors[i].y,
-            monitors[i].width, monitors[i].height, monitors[i].outputs,
+            monitors[i].width, monitors[i].height, monitors[i].primary,
+            monitors[i].outputs,
             monitors[i].noutput, rotation, error);
         g_free(name);
     }
@@ -322,7 +326,7 @@ static gboolean collect_crtc_fallback(McXrandrSnapshot *snapshot,
         if (crtc->mode != None && crtc->noutput > 0) {
             gchar *name = g_strdup_printf("crtc-%lu", resources->crtcs[i]);
             gboolean ok = name && append_monitor(snapshot, name, crtc->x,
-                crtc->y, crtc->width, crtc->height, crtc->outputs,
+                crtc->y, crtc->width, crtc->height, FALSE, crtc->outputs,
                 crtc->noutput, crtc->rotation, error);
             g_free(name);
             XRRFreeCrtcInfo(crtc);
@@ -348,6 +352,10 @@ McXrandrSnapshot *mc_xrandr_snapshot_new(Display *display, Window root,
         snapshot_error(error, "RandR extension is unavailable");
         return NULL;
     }
+    if (major < 1 || minor < 0) {
+        snapshot_error(error, "RandR returned an invalid negotiated version");
+        return NULL;
+    }
     XRRScreenResources *resources = XRRGetScreenResourcesCurrent(display, root);
     if (!resources) {
         snapshot_error(error, "RandR screen resources are unavailable");
@@ -371,6 +379,8 @@ McXrandrSnapshot *mc_xrandr_snapshot_new(Display *display, Window root,
         return NULL;
     }
     snapshot->strings = g_ptr_array_new_with_free_func(g_free);
+    snapshot->randr_major = (guint)major;
+    snapshot->randr_minor = (guint)minor;
     if (!snapshot->strings || !collect_outputs(snapshot, display, root,
                                                resources, error)) {
         mc_xrandr_snapshot_free(snapshot);
@@ -390,7 +400,8 @@ McXrandrSnapshot *mc_xrandr_snapshot_new(Display *display, Window root,
     snapshot->topology = (McTopologyInput){
         snapshot->monitors, (gsize)snapshot->monitor_count,
         snapshot->outputs, (gsize)snapshot->output_count,
-        snapshot->modes, (gsize)snapshot->mode_count, NULL, 0
+        snapshot->modes, (gsize)snapshot->mode_count, NULL, 0,
+        snapshot->randr_major, snapshot->randr_minor
     };
     if (!mc_topology_validate(&snapshot->topology, error)) {
         mc_xrandr_snapshot_free(snapshot);

@@ -120,6 +120,7 @@ XRRMonitorInfo *XRRGetMonitors(Display *display, Window root,
     *count = 1;
     XRRMonitorInfo *monitor = g_new0(XRRMonitorInfo, 1);
     monitor->name = 7;
+    monitor->primary = True;
     monitor->noutput = 1;
     monitor->x = 0;
     monitor->y = 0;
@@ -162,8 +163,11 @@ static void test_randr15_snapshot(void)
     g_assert_no_error(error);
     g_assert_nonnull(snapshot);
     const McTopologyInput *topology = mc_xrandr_snapshot_get_topology(snapshot);
+    g_assert_cmpuint(topology->randr_major, ==, 1U);
+    g_assert_cmpuint(topology->randr_minor, ==, 5U);
     g_assert_cmpuint(topology->monitor_count, ==, 1U);
     g_assert_cmpstr(topology->monitors[0].name, ==, "Built-in display");
+    g_assert_true(topology->monitors[0].primary);
     g_assert_cmpuint(topology->monitors[0].rotation_degrees, ==, 90U);
     g_assert_true(topology->monitors[0].reflected_x);
     g_assert_false(topology->monitors[0].reflected_y);

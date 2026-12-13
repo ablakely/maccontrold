@@ -20,6 +20,15 @@ test_topology = executable('test-maccontrold-session-topology',
   link_with: topology_lib, dependencies: [glib_dep, gio_dep])
 test('session display topology validation', test_topology, timeout: 10)
 
+topology_variant_lib = static_library('maccontrold-session-topology-variant',
+  ['topology_variant.c'], include_directories: include_directories('.'),
+  link_with: topology_lib, dependencies: [glib_dep, gio_dep])
+test_topology_variant = executable('test-maccontrold-session-topology-variant',
+  'test_topology_variant.c', include_directories: include_directories('.'),
+  link_with: topology_variant_lib, dependencies: [glib_dep, gio_dep])
+test('session display topology D-Bus serialization', test_topology_variant,
+  timeout: 10)
+
 refresh_coalescer_lib = static_library('maccontrold-session-refresh-coalescer',
   ['refresh_coalescer.c'], include_directories: include_directories('.'),
   dependencies: [glib_dep])

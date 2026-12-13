@@ -240,4 +240,5 @@ Read-only C/GLib/GIO service foundation exists on `codex/read-only-service-found
 - Added a main-context refresh coalescer with bounded delay and cancellation. The 100-event burst and cancellation tests pass. It does not run the synchronous provider asynchronously or provide a query deadline.
 - Added a single-flight query controller with a two-second maximum deadline, generation-tagged completion, stale completion rejection, and one follow-up after an in-flight invalidation. Synthetic timeout, stale-completion and follow-up tests pass.
 - Corrected timeout ownership: the query slot remains occupied until the worker drains, while its result is marked expired, preventing overlap if cancellation takes time.
+- Added D-Bus topology serialization for monitor/output/provider arrays, per-output mode lists, primary/transform metadata, screen geometry and freshness. Tests confirm nested signatures, identifier bounds and the one-MiB response limit.
 - Next: connect the controller to a cancellable worker and cached D-Bus provider, then qualify provider cancellation/reconnect under Xvfb; Xvfb is unavailable on this host.
