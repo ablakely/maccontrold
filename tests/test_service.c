@@ -1,5 +1,5 @@
-Warning: truncated output (original token count: 24567)
-Total output lines: 2194
+Warning: truncated output (original token count: 25120)
+Total output lines: 2242
 
 #include "maccontrold.h"
 
@@ -25,6 +25,14 @@ static void write_fixture_file(const gchar *root, const gchar *relative,
     g_assert_cmpint(g_mkdir_with_parents(parent, 0700), ==, 0);
     g_assert_true(g_file_set_contents(path, contents, -1, NULL));
     g_free(parent);
+    g_free(path);
+}
+
+static void remove_fixture_file(const gchar *root, const gchar *relative)
+{
+    gchar *path = g_build_filename(root, relative, NULL);
+    g_assert_nonnull(path);
+    g_assert_cmpint(g_remove(path), ==, 0);
     g_free(path);
 }
 
@@ -442,7 +450,179 @@ static void test_upower_parsing(void)
     g_assert_true(on_battery);
     g_assert_true(g_variant_lookup(status, "battery-present", "b", &present));
     g_assert_true(present);
-    g_assert_true(g_variant_lookup(status, "battery-percentag…14567 tokens truncated…kup(status, "battery-present", "b",
+    g_assert_true(g_variant_lookup(status, "battery-percentage", "d",
+                                   &percentage));
+    g_assert_cmpfloat(percentage, ==, 76.5);
+    g_assert_true(g_variant_lookup(status, "battery-state", "&s", &state));
+    g_assert_cmpstr(state, ==, "discharging");
+    g_assert_true(g_variant_lookup(status, "time-to-empty-sec", "x",
+                                   &time_to_empty));
+    g_assert_cmpint(time_to_empty, ==, 7200);
+    g_variant_unref(status);
+    g_variant_unref(device_properties);
+
+    g_variant_builder_init(&device, G_VARIANT_TYPE("a{sv}"));
+    g_variant_builder_add(&device, "{sv}", "IsPresent",
+                          g_variant_new_boolean(TRUE));
+    g_variant_builder_add(&device, "{sv}", "Percentage",
+                          g_variant_new_double(101.0));
+    device_properties = g_variant_ref_sink(g_variant_builder_end(&device));
+    status = mc_upower_status(root_properties, device_properties, &error);
+    g_assert_no_error(error);
+    g_assert_null(g_variant_lookup_value(status, "battery-percentage", NULL));
+    g_variant_unref(status);
+    g_variant_unref(device_properties);
+
+    g_variant_builder_init(&device, G_VARIANT_TYPE("a{sv}"));
+    g_variant_builder_add(&device, "{sv}", "IsPresent",
+                          g_variant_new_boolean(FALSE));
+    g_variant_builder_add(&device, "{sv}", "Percentage",
+                          g_variant_new_double(0.0));
+    device_properties = g_variant_ref_sink(g_variant_builder_end(&device));
+    status = mc_upower_status(root_properties, device_properties, &error);
+    g_assert_no_error(error);
+    g_assert_null(g_variant_lookup_value(status, "battery-percentage", NULL));
+    g_variant_unref(status);
+    g_variant_unref(device_properties);
+
+    g_variant_unref(root_properties);
+
+    status = mc_upower_status(NULL, NULL, &error);
+    g_assert_null(status);
+    g_assert_error(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT);
+    g_clear_error(&error);
+}
+
+static GVariant *power_profile_properties(const gchar *active)
+{
+    GVariantBuilder profiles;
+    g_variant_builder_init(&profiles, G_VARIANT_TYPE("aa{sv}"));
+    const gchar *names[] = {"power-saver", "balanced"};
+    for (guint i = 0; i < G_N_ELEMENTS(names); i++) {
+        GVariantBuilder profile;
+        g_variant_builder_init(&profile, G_VARIANT_TYPE("a{sv}"));
+        g_variant_builder_add(&profile, "{sv}", "Profile",
+                              g_variant_new_string(names[i]));
+        g_variant_builder_add(&profile, "{sv}", "Driver",
+                              g_variant_new_string("synthetic"));
+        g_variant_builder_add(&profiles, "@a{sv}",
+                              g_variant_builder_end(&profile));
+    }
+    GVariantBuilder properties;
+    g_variant_builder_init(&properties, G_VARIANT_TYPE("a{sv}"));
+    g_variant_builder_add(&properties, "{sv}", "ActiveProfile",
+                          g_variant_new_string(active));
+    g_variant_builder_add(&properties, "{sv}", "Profiles",
+                          g_variant_builder_end(&profiles));
+    g_variant_builder_add(&properties, "{sv}", "PerformanceDegraded",
+                          g_variant_new_string(""));
+    return g_variant_ref_sink(g_variant_builder_end(&properties));
+}
+
+static void test_power_profile_parsing(void)
+{
+    GVariant *raw = power_profile_properties("balanced");
+    GError *error = NULL;
+    GVariant *status = mc_power_profiles_status(raw, &error);
+    g_assert_no_error(error);
+    g_assert_nonnull(status);
+    const gchar *active = NULL;
+    g_assert_true(g_variant_lookup(status, "active-profile", "&s", &active));
+    g_assert_cmpstr(active, ==, "balanced");
+    GVariant *profiles = g_variant_lookup_value(status, "available-profiles",
+                                                 G_VARIANT_TYPE_STRING_ARRAY);
+    g_assert_nonnull(profi…13120 tokens truncated…   GDBusNodeInfo **node_info)
+{
+    GError *error = NULL;
+    GVariant *reply = g_dbus_connection_call_sync(connection,
+        "org.freedesktop.DBus", "/org/freedesktop/DBus",
+        "org.freedesktop.DBus", "RequestName",
+        g_variant_new("(su)", "org.freedesktop.UPower", 0U),
+        G_VARIANT_TYPE("(u)"), G_DBUS_CALL_FLAGS_NONE, 1000, NULL, &error);
+    g_assert_no_error(error);
+    guint32 request_result = 0U;
+    g_variant_get(reply, "(u)", &request_result);
+    g_assert_cmpuint(request_result, ==, 1U);
+    g_variant_unref(reply);
+    *node_info = g_dbus_node_info_new_for_xml(upower_mock_xml, &error);
+    g_assert_no_error(error);
+    static const GDBusInterfaceVTable vtable = {
+        .get_property = upower_mock_get_property
+    };
+    static struct upower_mock_object root_object = { .root = TRUE };
+    static struct upower_mock_object device_object = { .root = FALSE };
+    registrations[0] = g_dbus_connection_register_object(connection,
+        "/org/freedesktop/UPower", (*node_info)->interfaces[0], &vtable,
+        &root_object, NULL, &error);
+    g_assert_no_error(error);
+    registrations[1] = g_dbus_connection_register_object(connection,
+        "/org/freedesktop/UPower/devices/DisplayDevice",
+        (*node_info)->interfaces[1], &vtable, &device_object, NULL, &error);
+    g_assert_no_error(error);
+    g_assert_cmpuint(registrations[0], !=, 0U);
+    g_assert_cmpuint(registrations[1], !=, 0U);
+}
+
+static void stop_upower_mock(GDBusConnection *connection,
+                             const guint registrations[2],
+                             GDBusNodeInfo *node_info)
+{
+    g_dbus_connection_unregister_object(connection, registrations[0]);
+    g_dbus_connection_unregister_object(connection, registrations[1]);
+    (void)g_dbus_connection_call_sync(connection, "org.freedesktop.DBus",
+        "/org/freedesktop/DBus", "org.freedesktop.DBus", "ReleaseName",
+        g_variant_new("(s)", "org.freedesktop.UPower"),
+        G_VARIANT_TYPE("(u)"), G_DBUS_CALL_FLAGS_NONE, 1000, NULL, NULL);
+    g_dbus_node_info_unref(node_info);
+}
+
+static void test_upower_dbus_provider(struct test_fixture *fixture,
+                                      gconstpointer data)
+{
+    (void)data;
+    if (g_getenv("MC_SKIP_PROVIDER_DBUS")) {
+        g_test_skip("Private GDBus Properties.GetAll has a host GLib/GIO LeakSanitizer worker allocation; parser and normal provider tests remain enabled");
+        return;
+    }
+    mc_service_unregister(fixture->service);
+    fixture->service = NULL;
+    guint registrations[2] = {0U, 0U};
+    GDBusNodeInfo *node_info = NULL;
+    start_upower_mock(fixture->connection, registrations, &node_info);
+    const struct mc_service_options options = {
+        .platform_snapshot_max_age_us = 800 * G_TIME_SPAN_MILLISECOND,
+        .platform_refresh_interval_ms = 100U
+    };
+    GError *error = NULL;
+    fixture->service = mc_service_register_with_options(fixture->connection,
+        &fixture->roots, &options, &error);
+    g_assert_no_error(error);
+    g_assert_nonnull(fixture->service);
+    GVariant *reply = NULL;
+    GVariant *status = NULL;
+    gboolean available = FALSE;
+    gint64 deadline = g_get_monotonic_time() + 3 * G_USEC_PER_SEC;
+    while (g_get_monotonic_time() < deadline) {
+        reply = call_method(fixture, "GetPowerStatus", g_variant_new("()"),
+                            &error);
+        g_assert_no_error(error);
+        status = g_variant_get_child_value(reply, 0U);
+        g_variant_lookup(status, "provider-available", "b", &available);
+        if (available) break;
+        g_variant_unref(status);
+        g_variant_unref(reply);
+        status = NULL;
+        reply = NULL;
+        g_usleep(10000U);
+    }
+    g_assert_true(available);
+    gboolean on_battery = FALSE;
+    gboolean battery_present = FALSE;
+    gdouble percentage = 0.0;
+    const gchar *state = NULL;
+    g_assert_true(g_variant_lookup(status, "on-battery", "b", &on_battery));
+    g_assert_true(on_battery);
+    g_assert_true(g_variant_lookup(status, "battery-present", "b",
                                    &battery_present));
     g_assert_true(battery_present);
     g_assert_true(g_variant_lookup(status, "battery-percentage", "d",
