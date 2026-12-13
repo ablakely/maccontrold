@@ -28,6 +28,14 @@ test_refresh_coalescer = executable('test-maccontrold-session-refresh-coalescer'
   link_with: refresh_coalescer_lib, dependencies: [glib_dep])
 test('session display refresh coalescing', test_refresh_coalescer, timeout: 10)
 
+query_controller_lib = static_library('maccontrold-session-query-controller',
+  ['query_controller.c'], include_directories: include_directories('.'),
+  link_with: refresh_coalescer_lib, dependencies: [glib_dep])
+test_query_controller = executable('test-maccontrold-session-query-controller',
+  'test_query_controller.c', include_directories: include_directories('.'),
+  link_with: query_controller_lib, dependencies: [glib_dep])
+test('session display query deadlines', test_query_controller, timeout: 10)
+
 xrandr_dep = dependency('xrandr', required: false)
 if xrandr_dep.found()
   session_xrandr_lib = static_library('maccontrold-session-xrandr',
