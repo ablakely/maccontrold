@@ -42,6 +42,15 @@ test_session_service = executable('test-maccontrold-session-service',
   c_args: ['-DMC_SOURCE_DIR="' + meson.project_source_root() + '"'])
 test('session display D-Bus service', test_session_service, timeout: 20)
 
+session_supervisor_lib = static_library('maccontrold-session-supervisor',
+  ['session_supervisor.c'], include_directories: include_directories('.'),
+  link_with: session_service_lib, dependencies: [glib_dep, gio_dep])
+test_session_supervisor = executable('test-maccontrold-session-supervisor',
+  'test_session_supervisor.c', include_directories: include_directories('.'),
+  link_with: [session_supervisor_lib, session_service_lib],
+  dependencies: [glib_dep, gio_dep])
+test('session display bus supervisor', test_session_supervisor, timeout: 20)
+
 refresh_coalescer_lib = static_library('maccontrold-session-refresh-coalescer',
   ['refresh_coalescer.c'], include_directories: include_directories('.'),
   dependencies: [glib_dep])
