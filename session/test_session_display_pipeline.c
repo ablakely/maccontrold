@@ -23,7 +23,9 @@ typedef struct {
 typedef struct {
     GMainLoop *loop;
     McSessionDisplayPipeline *pipeline;
+    Provider *provider;
     gint *provider_destroyed;
+    gint queries_at_free;
     gboolean timed_out;
 } ShutdownTrace;
 
@@ -92,6 +94,10 @@ static gboolean timeout_loop(gpointer data)
 static gboolean free_pipeline_during_query(gpointer data)
 {
     ShutdownTrace *trace = data;
+    if (!trace->pipeline) return G_SOURCE_CONTINUE;
+    if (g_atomic_int_get(&trace->provider->queries) == 0)
+        return G_SOURCE_CONTINUE;
+    trace->queries_at_free = g_atomic_int_get(&trace->provider->queries);
     mc_session_display_pipeline_free(trace->pipeline);
     trace->pipeline = NULL;
     return G_SOURCE_CONTINUE;
@@ -184,6 +190,7 @@ static void test_shutdown_during_slow_query_drains_worker(void)
     g_assert_nonnull(pipeline);
     ShutdownTrace trace = {
         .pipeline = pipeline,
+        .provider = provider,
         .provider_destroyed = &provider_destroyed
     };
     trace.loop = g_main_loop_new(NULL, FALSE);
@@ -197,6 +204,7 @@ static void test_shutdown_during_slow_query_drains_worker(void)
     if (timeout_id) g_source_remove(timeout_id);
     g_assert_null(trace.pipeline);
     g_assert_false(trace.timed_out);
+    g_assert_cmpint(trace.queries_at_free, ==, 1);
     g_assert_cmpint(g_atomic_int_get(&provider_destroyed), ==, 1);
     g_main_loop_unref(trace.loop);
 }
