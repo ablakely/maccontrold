@@ -11,6 +11,8 @@ McSessionRandrEvents *mc_session_randr_events_new(const gchar *display_name,
     GMainContext *context, McSessionRandrChangedFunc changed,
     gpointer user_data, GDestroyNotify destroy, GError **error);
 void mc_session_randr_events_free(McSessionRandrEvents *events);
+gboolean mc_session_randr_events_is_connected(
+    const McSessionRandrEvents *events);
 
 /* The helper is kept public to permit event-mask qualification without an X
  * server. Unknown event types are ignored. */

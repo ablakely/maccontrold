@@ -2,6 +2,9 @@
 #include "session_identity_policy.h"
 #include "session_probe.h"
 #include "session_supervisor.h"
+#ifdef MC_SESSION_HAVE_RANDR_WATCHER
+#include "randr_events.h"
+#endif
 #include <gio/gio.h>
 #include <glib-unix.h>
 #include <systemd/sd-login.h>
@@ -11,6 +14,9 @@
 typedef struct {
     McSessionDisplayPipeline *pipeline;
     gboolean bus_online;
+#ifdef MC_SESSION_HAVE_RANDR_WATCHER
+    McSessionRandrEvents *randr_events;
+#endif
 } SessionApp;
 
 static gboolean stop_loop(gpointer data)
@@ -29,13 +35,40 @@ static void bus_state_changed(gboolean online, McSessionService *service,
     g_message("session bus %s: %s", online ? "online" : "offline", detail);
 }
 
+#ifdef MC_SESSION_HAVE_RANDR_WATCHER
+static void randr_changed(gpointer data);
+#endif
+
 static gboolean refresh_display(gpointer data)
 {
     SessionApp *app = data;
+#ifdef MC_SESSION_HAVE_RANDR_WATCHER
+    if (!mc_session_randr_events_is_connected(app->randr_events)) {
+        if (app->randr_events)
+            mc_session_randr_events_free(app->randr_events);
+        GError *error = NULL;
+        app->randr_events = mc_session_randr_events_new(NULL, NULL,
+            randr_changed, app, NULL, &error);
+        if (!app->randr_events) {
+            g_debug("RandR event watcher unavailable: %s",
+                    error ? error->message : "unknown error");
+            g_clear_error(&error);
+        }
+    }
+#endif
     if (app->bus_online)
         mc_session_display_pipeline_invalidate(app->pipeline);
     return G_SOURCE_CONTINUE;
 }
+
+#ifdef MC_SESSION_HAVE_RANDR_WATCHER
+static void randr_changed(gpointer data)
+{
+    SessionApp *app = data;
+    if (app->bus_online)
+        mc_session_display_pipeline_invalidate(app->pipeline);
+}
+#endif
 
 static gboolean current_session_identity(gchar **session_id, GError **error)
 {
@@ -95,12 +128,24 @@ int main(void)
         return 1;
     }
     SessionApp app = {.pipeline = pipeline};
+#ifdef MC_SESSION_HAVE_RANDR_WATCHER
+    app.randr_events = mc_session_randr_events_new(NULL, NULL, randr_changed,
+                                                    &app, NULL, &error);
+    if (!app.randr_events) {
+        g_debug("RandR event watcher unavailable; periodic snapshots remain enabled: %s",
+                error ? error->message : "unknown error");
+        g_clear_error(&error);
+    }
+#endif
     McSessionSupervisor *supervisor = mc_session_supervisor_new(session_id,
         getuid(), 1000U, 30000U, bus_state_changed, &app, NULL, &error);
     g_free(session_id);
     if (!supervisor) {
         g_printerr("maccontrold-session: %s\n", error->message);
         g_clear_error(&error);
+#ifdef MC_SESSION_HAVE_RANDR_WATCHER
+        if (app.randr_events) mc_session_randr_events_free(app.randr_events);
+#endif
         mc_session_display_pipeline_free(pipeline);
         return 1;
     }
@@ -112,6 +157,9 @@ int main(void)
     if (term_source) g_source_remove(term_source);
     if (int_source) g_source_remove(int_source);
     if (refresh_source) g_source_remove(refresh_source);
+#ifdef MC_SESSION_HAVE_RANDR_WATCHER
+    if (app.randr_events) mc_session_randr_events_free(app.randr_events);
+#endif
     mc_session_display_pipeline_set_service(pipeline, NULL);
     mc_session_supervisor_free(supervisor);
     mc_session_display_pipeline_free(pipeline);

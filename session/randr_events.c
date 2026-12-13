@@ -18,6 +18,7 @@ struct _McSessionRandrEvents {
     McSessionRandrChangedFunc changed;
     gpointer user_data;
     GDestroyNotify destroy;
+    gboolean connected;
 };
 
 gboolean mc_session_randr_event_is_change(guint8 response_type,
@@ -48,7 +49,10 @@ static gboolean dispatch_idle(gpointer data)
 {
     McSessionRandrEvents *events = data;
     gboolean more = dispatch_events(events);
-    if (xcb_connection_has_error(events->connection)) more = FALSE;
+    if (xcb_connection_has_error(events->connection)) {
+        events->connected = FALSE;
+        more = FALSE;
+    }
     if (!more) {
         GSource *source = events->dispatch_source;
         events->dispatch_source = NULL;
@@ -62,11 +66,15 @@ static gboolean event_source_ready(gint fd, GIOCondition condition,
                                    gpointer data)
 {
     McSessionRandrEvents *events = data;
-    if (condition & (G_IO_ERR | G_IO_HUP | G_IO_NVAL))
+    if (condition & (G_IO_ERR | G_IO_HUP | G_IO_NVAL)) {
+        events->connected = FALSE;
         return G_SOURCE_REMOVE;
+    }
     gboolean more = dispatch_events(events);
-    if (xcb_connection_has_error(events->connection))
+    if (xcb_connection_has_error(events->connection)) {
+        events->connected = FALSE;
         return G_SOURCE_REMOVE;
+    }
     if (more && !events->dispatch_source) {
         events->dispatch_source = g_idle_source_new();
         if (!events->dispatch_source) return G_SOURCE_REMOVE;
@@ -178,7 +186,14 @@ McSessionRandrEvents *mc_session_randr_events_new(const gchar *display_name,
                             "Unable to attach RandR event source");
         return NULL;
     }
+    events->connected = TRUE;
     return events;
+}
+
+gboolean mc_session_randr_events_is_connected(
+    const McSessionRandrEvents *events)
+{
+    return events && events->connected;
 }
 
 void mc_session_randr_events_free(McSessionRandrEvents *events)

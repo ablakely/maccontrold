@@ -108,8 +108,13 @@ produces one invalidation callback; callers should route it through the
 refresh coalescer and keep topology queries in the cancellable worker. Private
 Xvfb generates 200 synthetic output-property changes and verifies multiple
 bounded callback batches while a 1 ms main-loop timer continues to run. This
-qualifies the standalone watcher only; it is not yet wired into the session
-service executable.
+also drives the existing display pipeline with a synthetic query worker,
+stops Xvfb, verifies that the watcher detects loss, then starts a fresh server
+and verifies a new watcher connects.
+`maccontrold-session` now uses RandR events for prompt invalidation, retains its
+periodic snapshot as a fallback, and retries the watcher every two seconds
+after a detected X connection loss. Bus recovery still invalidates the cache
+independently. This wiring remains build-only; no session unit is installed.
 
 `GetDisplayTopology` contains separate `monitors`, `outputs`, and `providers` arrays, each `a(sa{sv})`, plus screen geometry and the negotiated RandR version. Keeping RandR monitor objects separate from output connectors preserves clone relationships and virtual monitor objects. Entries include a source-local ID, current geometry, active state, primary state where provided, rotation/reflection, current mode and bounded available modes. Mode properties always include dimensions and `refresh-available`; `refresh-hz` is present only when the server supplies complete, plausible timing data. Missing timing is unavailable, never reported as a zero-Hz mode. On servers that provide CRTC transform queries, outputs may include `current-transform-state` (`identity` or `non-identity`). This reports the RandR transform matrix only; it is evidence of a server-side transform, not proof of application resampling or a complete description of display scaling. RandR 1.5 monitor objects may include `reported-physical-width-mm` and `reported-physical-height-mm`; these are passed through as server-reported values, not treated as calibrated panel measurements. When both are present and the derived values are plausible, `estimated-dpi-x` and `estimated-dpi-y` are included as geometry estimates only. A separately reported `global-xft-dpi` is read from the X resource manager database when available. It is the session's global Xft resource value, not proof of a particular application's effective scale. Neither it nor monitor geometry describes toolkit overrides, compositor scale, or application resampling. Those per-session settings remain separate from physical monitor observations. Connector/provider association is reported only when the server exposes it. Missing EDID or provider data is omitted; raw EDID and serial numbers are not returned. An `output:<RandR-name>` identifier is session-scoped and is not promised to survive reconnect or hardware replacement.
 

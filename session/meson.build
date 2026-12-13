@@ -124,8 +124,11 @@ if xcb_randr_dep.found()
       'test-maccontrold-session-randr-events-xvfb',
       '../tests/test_randr_event_xvfb.c',
       include_directories: include_directories('.'),
-      link_with: session_randr_events_lib,
-      dependencies: [glib_dep, xcb_dep, xcb_randr_dep, xrandr_dep, x11_dep],
+      link_with: [session_randr_events_lib, session_display_pipeline_lib,
+                  session_service_lib, query_controller_lib,
+                  session_worker_lib],
+      dependencies: [glib_dep, gio_dep, xcb_dep, xcb_randr_dep, xrandr_dep,
+                     x11_dep],
       build_by_default: true)
   endif
 endif
@@ -176,6 +179,11 @@ if xrandr_dep.found()
     session_executable_args = ['-DMC_SESSION_DISPLAY_PROBE_PATH="' +
       join_paths(get_option('prefix'), get_option('libexecdir'),
                  'maccontrold-session-display-probe') + '"']
+    if xcb_randr_dep.found()
+      session_executable_links += [session_randr_events_lib]
+      session_executable_deps += [xcb_dep, xcb_randr_dep]
+      session_executable_args += ['-DMC_SESSION_HAVE_RANDR_WATCHER=1']
+    endif
     executable('maccontrold-session', 'session_main.c',
       include_directories: include_directories('.'),
       link_with: session_executable_links,
