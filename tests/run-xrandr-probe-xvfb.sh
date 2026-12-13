@@ -113,3 +113,63 @@ start_server enabled
 DISPLAY=":$display_number" "$probe" >"$tmp/reconnected.bin"
 printf 'Probe recovered after Xvfb restart: %s-byte topology\n' \
     "$(($(wc -c <"$tmp/reconnected.bin") - 4))"
+stop_server
+display_number=
+
+# Delay the first real screen-resource request so the server can be stopped
+# after XOpenDisplay succeeds but while the probe is in flight.  The isolated
+# child must fail promptly; it must not wedge its caller on a dead X socket.
+command -v cc >/dev/null 2>&1 || {
+    echo "cc is required for the in-flight disconnect fixture" >&2
+    exit 77
+}
+command -v timeout >/dev/null 2>&1 || {
+    echo "timeout is required for the bounded in-flight disconnect fixture" >&2
+    exit 77
+}
+cc -shared -fPIC -Wall -Wextra -Werror \
+    "$(dirname "$0")/xrandr-delay-shim.c" -ldl -o "$tmp/xrandr-delay-shim.so"
+preload=$tmp/xrandr-delay-shim.so
+asan_runtime=$(ldd "$probe" 2>/dev/null | awk '/libasan\.so/{print $3; exit}')
+if [ -n "$asan_runtime" ]; then
+    preload=$asan_runtime:$preload
+fi
+start_server enabled
+DISPLAY=":$display_number" LD_PRELOAD="$preload" \
+    MACCONTROL_XRANDR_DELAY_MARKER="$tmp/request-started" \
+    timeout 3s "$probe" >"$tmp/inflight.bin" 2>"$tmp/inflight.err" &
+probe_pid=$!
+tries=0
+while [ ! -e "$tmp/request-started" ] && [ "$tries" -lt 100 ]; do
+    if ! kill -0 "$probe_pid" 2>/dev/null; then
+        wait "$probe_pid" || true
+        cat "$tmp/inflight.err" >&2
+        echo "probe exited before the in-flight request marker" >&2
+        exit 1
+    fi
+    tries=$((tries + 1))
+    sleep 0.02
+done
+[ -e "$tmp/request-started" ] || {
+    kill "$probe_pid" 2>/dev/null || true
+    wait "$probe_pid" 2>/dev/null || true
+    echo "probe did not reach the in-flight XRandR request" >&2
+    exit 1
+}
+stop_server
+display_number=
+set +e
+wait "$probe_pid"
+result=$?
+set -e
+[ "$result" -ne 0 ] || {
+    echo "probe unexpectedly succeeded after its X server disappeared" >&2
+    exit 1
+}
+[ "$result" -ne 124 ] || {
+    cat "$tmp/inflight.err" >&2
+    echo "probe remained blocked until the in-flight request timeout" >&2
+    exit 1
+}
+printf 'Probe failed promptly when Xvfb stopped during an active XRandR request (status %s)\n' \
+    "$result"
