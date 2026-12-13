@@ -1,15 +1,26 @@
 # MacControl session display API
 
-Status: API contract plus an isolated, read-only GDBus service module. The
-module has private-bus tests, but there is no session daemon executable,
-logind session validation, XRandR event loop, display mutation, i3 integration,
-or host deployment.
+Status: API contract, isolated read-only GDBus module, worker/cache pipeline,
+logind identity gate, and prospective session daemon executable. The daemon
+and disposable Xlib probe build but are not installed or run. There is no
+XRandR event subscription, display mutation, i3 integration, or host deployment.
 
 ## Ownership and trust boundary
 
 Display enumeration and settings belong to the logged-in graphical session. They must not be added to the privileged/system `org.maccontrol.Maccontrold1` object. A future `maccontrold-session` process runs as the desktop user, opens only that session's X display, and exposes a separate user-bus API. It does not accept or forward `DISPLAY`, `XAUTHORITY`, paths, or shell commands from D-Bus clients.
 
 One process instance is scoped to one graphical logind session. Its well-known bus name uses a bounded, reversible encoding of the session ID (prefix `S_`, followed by the session ID's lowercase hexadecimal bytes), so two graphical sessions for one UID cannot claim the same name. The daemon verifies that its session ID belongs to its UID and is a graphical session before opening X11. It never exports session credentials or the X authority path. On session stop, display loss, or bus loss it drops its X connection and cached topology. A replacement session starts a fresh instance and cache.
+
+The build-only session daemon validates the current PID's logind session, UID
+and active state before starting its bus supervisor. It also requires
+`XDG_SESSION_ID` to match logind's process session and a nonempty `DISPLAY`.
+It accepts `x11` sessions and `tty` sessions where Xorg was started from that
+TTY, which supports the current `startx` style setup. It does not accept
+Wayland-only sessions. The helper executable is not run if these checks fail.
+The prospective user unit is not installed; a `startx` integration must ensure
+the user service process inherits `DISPLAY`, `XAUTHORITY` and `XDG_SESSION_ID`
+from the active graphical launch, or fail closed without probing another
+session's display.
 
 Initial access is read-only. Ordinary clients use their per-user session bus and need no root or Polkit. The D-Bus peer UID is checked against the daemon UID; the target session is the instance encoded by the service name. Do not treat possession of a user-bus name as authorization for mutations. Any future setting operation needs a separately reviewed per-session authorization and rollback design.
 
@@ -64,9 +75,10 @@ backoff bounded by caller-supplied limits (production should use 1,000 to
 30,000 milliseconds). Connection establishment is cancelled after two seconds. It drops
 service ownership on bus loss and registers a fresh service instance after
 reconnection. Private-bus tests cover startup without a bus, bus restart, and
-name re-registration. The supervisor and service modules are not yet wired into
-an installed executable; the existing system daemon remains independent of
-this user-session component.
+name re-registration. The supervisor and service modules are wired into the
+build-only session executable; the existing system daemon remains independent
+of this user-session component. The user unit remains a prospective packaging
+artifact.
 
 A single-flight `GTask` worker primitive now runs provider queries away from
 the GLib main context, rejects non-dictionary and over-one-MiB results, reports
@@ -92,18 +104,27 @@ The topology dictionary also contains `provider-state` (`fresh`, `stale`, or `un
 
 ## Provider process boundary
 
-The existing XRandR snapshot helper is only exercised through a synthetic Xlib
-API fixture. The X.Org Xlib documentation describes its I/O error handler as
-fatal when a server connection fails and states that a returning handler exits
-the client process ([XSetIOErrorHandler reference](https://xorg.freedesktop.org/archive/X11R7.5/doc/man/man3/XSetErrorHandler.3.html)). A
+The X.Org Xlib documentation describes its I/O error handler as fatal when a
+server connection fails and states that a returning handler exits the client
+process ([XSetIOErrorHandler reference](https://xorg.freedesktop.org/archive/X11R7.5/doc/man/man3/XSetErrorHandler.3.html)). A
 display server restart must not terminate the long-lived MacControl session
-service, so do not call that Xlib helper in the service process, including from
-a cancellable worker thread. Evaluate the XCB RandR protocol backend, which
-reports connection errors to the caller, or isolate Xlib probing in a disposable
-unprivileged helper process with a bounded response protocol. Keep all display
-reads asynchronous to the D-Bus main context either way. This choice remains
-open until synthetic failure tests and isolated-server qualification are
-available.
+service. The Xlib snapshot helper therefore runs in the separate
+`maccontrold-session-display-probe` child executable, never inside the service
+or its worker thread. The parent launches a fixed absolute helper path without a
+shell, reads a four-byte little-endian length followed by at most one MiB of
+normal-form `a{sv}` data, rejects short/trailing/malformed output, and kills the
+probe when its query is cancelled. The helper inherits only the already
+validated session process environment and accepts no D-Bus-provided display or
+credential arguments. A synthetic probe fixture is connected through the
+worker, cache pipeline and D-Bus service in tests. The real helper is built but
+not installed or wired into a session daemon executable yet.
+
+Private subprocess fixtures cover valid framing, nonzero exit, oversized,
+truncated, malformed and trailing data, plus cancellation that kills a stalled
+helper. No live X server was opened. The probe executable itself still needs
+isolated Xvfb qualification for display connect, RandR absence, server loss and
+restart before deployment. XCB RandR remains an alternative if a persistent
+provider process becomes preferable.
 
 ## Bounds and lifecycle
 
@@ -137,4 +158,4 @@ The XRandR 1.5 `GetMonitors` API is exposed by libXrandr through `XRRGetMonitors
 
 `session/query_controller.c` adds the single-flight state around that debounce: only one query generation runs at a time, the deadline is capped at two seconds, invalidations during a query schedule one follow-up after the worker drains, and completions arriving after timeout are marked expired. A timed-out query retains the in-flight slot until its worker reports completion, preventing overlapping XRandR workers even if cancellation is delayed. The timeout callback must request worker cancellation; this controller cannot forcibly stop a blocking Xlib request and does not itself own a cache. Synthetic tests cover overlap suppression, in-flight invalidation, deadline firing, expired completion handling, and input bounds. A concrete worker-backed session daemon is still required before claiming bounded display queries.
 
-`session/topology_variant.c` serializes validated records into the proposed `a{sv}` response shape: separate monitor/output/provider arrays, per-output mode lists, primary/transform metadata, screen geometry and freshness. It checks prefixed identifier lengths and rejects serialized responses above 1 MiB. Synthetic tests verify the nested D-Bus signatures, geometry, mode data, identifier bound and response cap. It is not yet connected to a D-Bus service.
+`session/topology_variant.c` serializes validated records into the proposed `a{sv}` response shape: separate monitor/output/provider arrays, per-output mode lists, primary/transform metadata, screen geometry and freshness. It checks prefixed identifier lengths and rejects serialized responses above 1 MiB. Synthetic tests verify the nested D-Bus signatures, geometry, mode data, identifier bound and response cap. The serializer is connected to the read-only D-Bus service cache through the pipeline; the real Xlib probe is not yet wired into a packaged daemon.

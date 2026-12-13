@@ -9,10 +9,12 @@ typedef struct {
     guint offline_changes;
 } StateTrace;
 
-static void state_changed(gboolean online, const gchar *detail,
-                          gpointer data)
+static void state_changed(gboolean online, McSessionService *service,
+                          const gchar *detail, gpointer data)
 {
     StateTrace *trace = data;
+    if (online) g_assert_nonnull(service);
+    else g_assert_null(service);
     (void)detail;
     trace->online = online;
     if (online) trace->online_changes++;

@@ -12,11 +12,14 @@ prefix. With the default `/usr` prefix, the current payload is:
 - `/usr/lib/systemd/system/maccontrold.service`
 - `/usr/lib/sysusers.d/maccontrold.conf`
 
-The `macctl` prototype and session-display helper libraries are build-tree
-artifacts and are not installed. In particular, the optional libXrandr
-dependency is not needed by the system daemon or its package. Package builds
-must use `DESTDIR`; development qualification must not install or enable this
-service on the host.
+The `macctl` prototype, per-session daemon, XRandR probe helper, and their user
+unit are build-tree/specification artifacts and are not installed. In
+particular, the optional libXrandr and libsystemd dependencies are not needed by
+the system daemon or its package. The future session package must install the
+daemon as an unprivileged user process, the Xlib probe under `/usr/libexec`,
+and the user unit only after Xvfb and active-session qualification. Package
+builds must use `DESTDIR`; development qualification must not install or enable
+either service on the host.
 
 ## Privilege and activation boundary
 

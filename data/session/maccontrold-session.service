@@ -1,0 +1,17 @@
+[Unit]
+Description=MacControl per-session display observer
+Documentation=https://github.com/ablakely/maccontrold
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/maccontrold-session
+Restart=on-failure
+RestartSec=2s
+NoNewPrivileges=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX
+
+[Install]
+WantedBy=graphical-session.target

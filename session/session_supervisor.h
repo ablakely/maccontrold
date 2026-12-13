@@ -7,7 +7,7 @@
 
 typedef struct _McSessionSupervisor McSessionSupervisor;
 typedef void (*McSessionSupervisorStateFunc)(gboolean online,
-    const gchar *detail, gpointer user_data);
+    McSessionService *service, const gchar *detail, gpointer user_data);
 
 /* Starts asynchronously using DBUS_SESSION_BUS_ADDRESS and keeps one
  * per-session service registered while the user bus is available. */

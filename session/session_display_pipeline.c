@@ -129,6 +129,8 @@ McSessionDisplayPipeline *mc_session_display_pipeline_new(
         worker_data, worker_user_data_destroy);
     if (!pipeline->worker) {
         pipeline_unref(worker_data);
+        pipeline->provider_destroy = NULL;
+        pipeline->destroy = NULL;
         pipeline_unref(pipeline);
         g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_NO_SPACE,
                             "Unable to create display query worker");

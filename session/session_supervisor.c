@@ -52,7 +52,8 @@ static void notify_state(McSessionSupervisor *supervisor, gboolean online,
     supervisor->state_known = TRUE;
     supervisor->online = online;
     if (supervisor->state_changed)
-        supervisor->state_changed(online, detail, supervisor->user_data);
+        supervisor->state_changed(online,
+            online ? supervisor->service : NULL, detail, supervisor->user_data);
 }
 
 static void schedule_retry(McSessionSupervisor *supervisor,

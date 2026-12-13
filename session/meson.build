@@ -12,6 +12,18 @@ test_session_identity = executable('test-maccontrold-session-identity',
 test('session display identity encoding', test_session_identity,
   timeout: 10)
 
+session_identity_policy_lib = static_library(
+  'maccontrold-session-identity-policy', ['session_identity_policy.c'],
+  include_directories: include_directories('.'),
+  link_with: session_identity_lib, dependencies: [glib_dep, gio_dep])
+test_session_identity_policy = executable(
+  'test-maccontrold-session-identity-policy',
+  'test_session_identity_policy.c', include_directories: include_directories('.'),
+  link_with: [session_identity_policy_lib, session_identity_lib],
+  dependencies: [glib_dep, gio_dep])
+test('session display identity policy', test_session_identity_policy,
+  timeout: 10)
+
 topology_lib = static_library('maccontrold-session-topology',
   ['topology.c'], include_directories: include_directories('.'),
   dependencies: [glib_dep, gio_dep])
@@ -59,6 +71,10 @@ test_session_worker = executable('test-maccontrold-session-worker',
   link_with: session_worker_lib, dependencies: [glib_dep, gio_dep])
 test('session display query worker', test_session_worker, timeout: 10)
 
+session_probe_lib = static_library('maccontrold-session-probe',
+  ['session_probe.c'], include_directories: include_directories('.'),
+  dependencies: [glib_dep, gio_dep])
+
 refresh_coalescer_lib = static_library('maccontrold-session-refresh-coalescer',
   ['refresh_coalescer.c'], include_directories: include_directories('.'),
   dependencies: [glib_dep])
@@ -91,6 +107,7 @@ test('session display cache pipeline', test_session_display_pipeline,
 
 xrandr_dep = dependency('xrandr', required: false)
 if xrandr_dep.found()
+  x11_dep = dependency('x11', required: true)
   session_xrandr_lib = static_library('maccontrold-session-xrandr',
     ['xrandr_snapshot.c'],
     include_directories: include_directories('.'),
@@ -103,4 +120,42 @@ if xrandr_dep.found()
     link_with: [session_xrandr_lib, topology_lib],
     dependencies: [glib_dep, gio_dep, xrandr_dep])
   test('session RandR snapshot synthetic API', test_xrandr, timeout: 10)
+
+  session_display_probe = executable('maccontrold-session-display-probe',
+    'session_display_probe_main.c', include_directories: include_directories('.'),
+    link_with: [session_xrandr_lib, topology_variant_lib, session_probe_lib],
+    dependencies: [glib_dep, gio_dep, xrandr_dep, x11_dep], install: false,
+    build_by_default: true)
+  systemd_dep = dependency('libsystemd', required: false)
+  if systemd_dep.found()
+    executable('maccontrold-session', 'session_main.c',
+      include_directories: include_directories('.'),
+      link_with: [session_display_pipeline_lib, session_supervisor_lib,
+                  session_service_lib, query_controller_lib,
+                  session_worker_lib, session_probe_lib,
+                  session_identity_policy_lib, session_identity_lib],
+      dependencies: [glib_dep, gio_dep, gio_unix_dep, systemd_dep],
+      c_args: ['-DMC_SESSION_DISPLAY_PROBE_PATH="' +
+        join_paths(get_option('prefix'), get_option('libexecdir'),
+                   'maccontrold-session-display-probe') + '"'], install: false,
+      build_by_default: true)
+  endif
+  test_probe_child = executable('test-maccontrold-session-probe-child',
+    'test_session_probe_child.c', dependencies: [glib_dep])
+  test_session_probe = executable('test-maccontrold-session-probe',
+    'test_session_probe.c', include_directories: include_directories('.'),
+    link_with: [session_probe_lib, session_worker_lib],
+    dependencies: [glib_dep, gio_dep],
+    c_args: ['-DMC_PROBE_FIXTURE_PATH="' + test_probe_child.full_path() + '"'])
+  test('session display isolated probe protocol', test_session_probe,
+    timeout: 15)
+  test_session_probe_pipeline = executable(
+    'test-maccontrold-session-probe-pipeline',
+    'test_session_probe_pipeline.c', include_directories: include_directories('.'),
+    link_with: [session_display_pipeline_lib, session_service_lib,
+                query_controller_lib, session_worker_lib, session_probe_lib],
+    dependencies: [glib_dep, gio_dep],
+    c_args: ['-DMC_PROBE_FIXTURE_PATH="' + test_probe_child.full_path() + '"'])
+  test('session display probe pipeline', test_session_probe_pipeline,
+    timeout: 20)
 endif
