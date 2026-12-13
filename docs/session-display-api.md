@@ -85,9 +85,9 @@ A single-flight `GTask` worker primitive now runs provider queries away from
 the GLib main context, rejects non-dictionary and over-one-MiB results, reports
 cancellation on the main context, and retains callback data until an active
 worker drains after teardown. Its fixtures cover single-flight behavior,
-cancellation, result validation and safe destruction. No worker is connected to
-live XRandR calls yet; the current query callback is an injection point for
-synthetic providers.
+cancellation, result validation and safe destruction. The build-only
+`maccontrold-session` connects this worker to the isolated XRandR probe; the
+system daemon remains independent of this user-session component.
 
 The display pipeline connects invalidation coalescing, the two-second
 single-flight deadline controller, the worker, and the cached D-Bus service.
@@ -96,8 +96,9 @@ rejects results produced against an earlier service connection after bus
 reconnection. Callers must clear or replace the borrowed service pointer before
 destroying its service object. A private-bus fixture switches service
 connections during a delayed query and confirms that only the follow-up result
-reaches the replacement service. It still uses synthetic provider data; no live
-RandR query is wired in.
+reaches the replacement service. The optional Xvfb script separately exercises
+the real probe and protocol boundary; it is not an installed or hardware-backed
+session qualification.
 
 `GetDisplayTopology` contains separate `monitors`, `outputs`, and `providers` arrays, each `a(sa{sv})`, plus screen geometry and the negotiated RandR version. Keeping RandR monitor objects separate from output connectors preserves clone relationships and virtual monitor objects. Entries include a source-local ID, current geometry, active state, primary state where provided, rotation/reflection, current mode and bounded available modes. Mode properties always include dimensions and `refresh-available`; `refresh-hz` is present only when the server supplies complete, plausible timing data. Missing timing is unavailable, never reported as a zero-Hz mode. On servers that provide CRTC transform queries, outputs may include `current-transform-state` (`identity` or `non-identity`). This reports the RandR transform matrix only; it is evidence of a server-side transform, not proof of application resampling or a complete description of display scaling. RandR 1.5 monitor objects may include `reported-physical-width-mm` and `reported-physical-height-mm`; these are passed through as server-reported values, not treated as calibrated panel measurements. When both are present and the derived values are plausible, `estimated-dpi-x` and `estimated-dpi-y` are included as geometry estimates only. A separately reported `global-xft-dpi` is read from the X resource manager database when available. It is the session's global Xft resource value, not proof of a particular application's effective scale. Neither it nor monitor geometry describes toolkit overrides, compositor scale, or application resampling. Those per-session settings remain separate from physical monitor observations. Connector/provider association is reported only when the server exposes it. Missing EDID or provider data is omitted; raw EDID and serial numbers are not returned. An `output:<RandR-name>` identifier is session-scoped and is not promised to survive reconnect or hardware replacement.
 
@@ -116,15 +117,17 @@ shell, reads a four-byte little-endian length followed by at most one MiB of
 normal-form `a{sv}` data, rejects short/trailing/malformed output, and kills the
 probe when its query is cancelled. The helper inherits only the already
 validated session process environment and accepts no D-Bus-provided display or
-credential arguments. A synthetic probe fixture is connected through the
-worker, cache pipeline and D-Bus service in tests. The real helper is built but
-not installed or wired into a session daemon executable yet.
+credential arguments. The build-only session executable wires the real helper
+through the worker, cache pipeline and per-session D-Bus service. Neither the
+executable nor helper is installed by current packages.
 
 Private subprocess fixtures cover valid framing, nonzero exit, oversized,
 truncated, malformed and trailing data, plus cancellation that kills a stalled
-helper. No live X server was opened. The probe executable itself still needs
-isolated Xvfb qualification for display connect, RandR absence, server loss and
-restart before deployment.
+helper. `tests/run-xrandr-probe-xvfb.sh` verifies a real read-only RandR 1.5
+snapshot, explicit RandR absence, connection failure after stopping Xvfb, and
+successful recovery against a restarted Xvfb instance. This does not exercise
+server loss during an in-flight query, the real system/session service
+supervisor, a pre-1.5 X server, or a physical desktop.
 
 An experimental XCB RandR watcher uses a separate connection and only drains
 the event queue to invalidate the cache pipeline; it never reads topology or

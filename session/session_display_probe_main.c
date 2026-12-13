@@ -7,7 +7,10 @@ int main(void)
 {
     GError *error = NULL;
     Display *display = XOpenDisplay(NULL);
-    if (!display) return 2;
+    if (!display) {
+        g_printerr("maccontrold-session-display-probe: unable to connect to the session display\n");
+        return 2;
+    }
     GVariant *result = mc_session_display_probe_snapshot(display,
         DefaultRootWindow(display), &error);
     XCloseDisplay(display);

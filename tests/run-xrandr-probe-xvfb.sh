@@ -71,6 +71,7 @@ start_server() {
 }
 
 start_server enabled
+dead_display=$display_number
 DISPLAY=":$display_number" "$probe" >"$tmp/topology.bin"
 frame_size=$(od -An -tu4 -N4 "$tmp/topology.bin" | tr -d ' ')
 payload_size=$(($(wc -c <"$tmp/topology.bin") - 4))
@@ -93,3 +94,22 @@ set -e
     exit 1
 }
 printf 'RandR-disabled Xvfb probe returned its explicit unavailable error\n'
+stop_server
+display_number=
+
+set +e
+DISPLAY=":$dead_display" "$probe" >"$tmp/disconnected.bin" 2>"$tmp/disconnected.err"
+result=$?
+set -e
+[ "$result" -eq 2 ] && grep -q 'unable to connect to the session display' \
+    "$tmp/disconnected.err" || {
+    cat "$tmp/disconnected.err" >&2
+    echo "probe did not report a disconnected X server" >&2
+    exit 1
+}
+printf 'Stopped Xvfb was reported as a disconnected display\n'
+
+start_server enabled
+DISPLAY=":$display_number" "$probe" >"$tmp/reconnected.bin"
+printf 'Probe recovered after Xvfb restart: %s-byte topology\n' \
+    "$(($(wc -c <"$tmp/reconnected.bin") - 4))"
