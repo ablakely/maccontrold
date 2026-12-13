@@ -52,7 +52,12 @@ state remains visible and cannot be hidden by quiet-mode presentation.
 3. **Graphics:** enumerated GPUs, display ownership, runtime state, PRIME
    preferences and only those policies the service supports.
 4. **CPU and power:** utilization/frequency observations, active power profile,
-   limits when supported, and throttling diagnostics.
+   limits when supported, and throttling diagnostics. If
+   `cpu.thermal-throttle-read` is advertised, show available kernel counters as
+   accumulated history with freshness; deduplicate package counters by
+   `physical-package-id`. These counters cannot establish current throttle
+   state or its cause, and must not be presented as a live temperature or
+   warning by themselves.
 5. **Battery:** charge, capacity/health, cycle count, charge rate, adapter state
    and only hardware-validated charge thresholds.
 6. **Display and Retina scaling:** monitor/output topology, modes, geometry and
