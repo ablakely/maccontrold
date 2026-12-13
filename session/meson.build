@@ -213,7 +213,7 @@ if xrandr_dep.found()
       c_args: ['-DMC_SESSION_MAIN_PATH="' + session_main_test.full_path() +
                '"'])
     test('session executable identity and lifecycle', test_session_main,
-      timeout: 15)
+      timeout: 15, depends: [session_main_test])
   endif
   test_probe_child = executable('test-maccontrold-session-probe-child',
     'test_session_probe_child.c', dependencies: [glib_dep])
@@ -223,7 +223,7 @@ if xrandr_dep.found()
     dependencies: [glib_dep, gio_dep],
     c_args: ['-DMC_PROBE_FIXTURE_PATH="' + test_probe_child.full_path() + '"'])
   test('session display isolated probe protocol', test_session_probe,
-    timeout: 15)
+    timeout: 15, depends: [test_probe_child])
   test_session_probe_pipeline = executable(
     'test-maccontrold-session-probe-pipeline',
     'test_session_probe_pipeline.c', include_directories: include_directories('.'),
@@ -232,5 +232,5 @@ if xrandr_dep.found()
     dependencies: [glib_dep, gio_dep],
     c_args: ['-DMC_PROBE_FIXTURE_PATH="' + test_probe_child.full_path() + '"'])
   test('session display probe pipeline', test_session_probe_pipeline,
-    timeout: 20)
+    timeout: 20, depends: [test_probe_child])
 endif

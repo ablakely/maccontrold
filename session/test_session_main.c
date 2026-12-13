@@ -34,8 +34,12 @@ static void test_identity_mismatch_exits_before_service_start(void)
     gchar **environment = child_environment(TRUE);
     gint wait_status = 0;
     GError *error = NULL;
-    g_assert_true(g_spawn_sync(NULL, arguments, environment,
-        G_SPAWN_DEFAULT, NULL, NULL, NULL, NULL, &wait_status, &error));
+    gboolean spawned = g_spawn_sync(NULL, arguments, environment,
+        G_SPAWN_DEFAULT, NULL, NULL, NULL, NULL, &wait_status, &error);
+    if (!spawned)
+        g_test_message("could not start session executable: %s",
+                       error ? error->message : "unknown spawn error");
+    g_assert_true(spawned);
     g_assert_no_error(error);
     g_strfreev(environment);
     g_assert_true(WIFEXITED(wait_status));

@@ -30,7 +30,7 @@ test_power_profile_client = executable('test-maccontrold-power-profile-client',
   dependencies: [glib_dep, gio_dep],
   c_args: ['-DMC_MACCTL_PATH="' + macctl_executable.full_path() + '"'])
 test('power profile client validation and readback', test_power_profile_client,
-  timeout: 20)
+  timeout: 20, depends: [macctl_executable])
 
 test_service = executable('test-maccontrold-service',
   'tests/test_service.c', include_directories: inc, link_with: service_lib,
