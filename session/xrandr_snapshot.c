@@ -67,25 +67,19 @@ static guint rotation_degrees(Rotation rotation)
     }
 }
 
-static gchar *find_mode_name(const McXrandrSnapshot *snapshot,
-                             XRRScreenResources *resources, RRMode id,
+static gchar *find_mode_name(McXrandrSnapshot *snapshot,
+                             GHashTable *mode_index, RRMode id,
                              GError **error)
 {
-    for (int i = 0; i < resources->nmode; i++) {
-        if (resources->modes[i].id == id) {
-            if (!resources->modes[i].name || resources->modes[i].nameLength <= 0 ||
-                resources->modes[i].nameLength >
-                    (int)MC_TOPOLOGY_NAME_MAX_BYTES)
-                return NULL;
-            gchar *raw = g_strndup(resources->modes[i].name,
-                                   (gsize)resources->modes[i].nameLength);
-            gchar *name = raw ? save_string((McXrandrSnapshot *)snapshot,
-                                             raw, error) : NULL;
-            g_free(raw);
-            return name;
-        }
-    }
-    return NULL;
+    XRRModeInfo *mode = g_hash_table_lookup(mode_index,
+                                             GSIZE_TO_POINTER((gsize)id));
+    if (!mode || !mode->name || mode->nameLength <= 0 ||
+        mode->nameLength > (int)MC_TOPOLOGY_NAME_MAX_BYTES)
+        return NULL;
+    gchar *raw = g_strndup(mode->name, (gsize)mode->nameLength);
+    gchar *name = raw ? save_string(snapshot, raw, error) : NULL;
+    g_free(raw);
+    return name;
 }
 
 static gboolean append_monitor(McXrandrSnapshot *snapshot, const gchar *name,
@@ -134,10 +128,29 @@ static gboolean collect_outputs(McXrandrSnapshot *snapshot, Display *display,
     if (resources->noutput < 0 ||
         resources->noutput > (int)MC_TOPOLOGY_MAX_OUTPUTS)
         return snapshot_error(error, "RandR output count exceeds API bounds");
+    GHashTable *mode_index = g_hash_table_new(g_direct_hash, g_direct_equal);
+    if (!mode_index) {
+        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_NO_SPACE,
+                            "Unable to allocate RandR mode index");
+        return FALSE;
+    }
+    for (int i = 0; i < resources->nmode; i++) {
+        gpointer key = GSIZE_TO_POINTER((gsize)resources->modes[i].id);
+        if (g_hash_table_contains(mode_index, key)) {
+            snapshot_error(error, "RandR mode identifiers are duplicated");
+            g_hash_table_unref(mode_index);
+            return FALSE;
+        }
+        g_hash_table_insert(mode_index, key, &resources->modes[i]);
+    }
     for (int i = 0; i < resources->noutput; i++) {
         XRROutputInfo *info = XRRGetOutputInfo(display, resources,
                                                 resources->outputs[i]);
-        if (!info) return snapshot_error(error, "RandR output query failed");
+        if (!info) {
+            snapshot_error(error, "RandR output query failed");
+            g_hash_table_unref(mode_index);
+            return FALSE;
+        }
         if (!info->name || info->nameLen <= 0 ||
             info->nameLen > (int)MC_TOPOLOGY_NAME_MAX_BYTES ||
             info->nmode < 0 || info->nmode > (int)MC_TOPOLOGY_MAX_MODES ||
@@ -145,13 +158,16 @@ static gboolean collect_outputs(McXrandrSnapshot *snapshot, Display *display,
             snapshot->mode_count + info->nmode >
                 (int)MC_TOPOLOGY_MAX_TOTAL_MODES) {
             XRRFreeOutputInfo(info);
-            return snapshot_error(error, "RandR output exceeds API bounds");
+            snapshot_error(error, "RandR output exceeds API bounds");
+            g_hash_table_unref(mode_index);
+            return FALSE;
         }
         gchar *raw_name = g_strndup(info->name, (gsize)info->nameLen);
         gchar *name = raw_name ? save_string(snapshot, raw_name, error) : NULL;
         g_free(raw_name);
         if (!name) {
             XRRFreeOutputInfo(info);
+            g_hash_table_unref(mode_index);
             return FALSE;
         }
         McTopologyOutput *output = &snapshot->outputs[snapshot->output_count++];
@@ -166,32 +182,36 @@ static gboolean collect_outputs(McXrandrSnapshot *snapshot, Display *display,
             XRRCrtcInfo *crtc = XRRGetCrtcInfo(display, resources, info->crtc);
             if (!crtc) {
                 XRRFreeOutputInfo(info);
-                return snapshot_error(error, "RandR active CRTC query failed");
+                snapshot_error(error, "RandR active CRTC query failed");
+                g_hash_table_unref(mode_index);
+                return FALSE;
             }
-            output->current_mode = find_mode_name(snapshot, resources,
+            output->current_mode = find_mode_name(snapshot, mode_index,
                                                    crtc->mode, error);
             XRRFreeCrtcInfo(crtc);
             if (!output->current_mode) {
                 XRRFreeOutputInfo(info);
-                return snapshot_error(error, "RandR active output mode is invalid");
+                if (!error || !*error)
+                    snapshot_error(error, "RandR active output mode is invalid");
+                g_hash_table_unref(mode_index);
+                return FALSE;
             }
         }
         for (int j = 0; j < info->nmode; j++) {
-            XRRModeInfo *mode_info = NULL;
-            for (int k = 0; k < resources->nmode; k++) {
-                if (resources->modes[k].id == info->modes[j]) {
-                    mode_info = &resources->modes[k];
-                    break;
-                }
-            }
+            XRRModeInfo *mode_info = g_hash_table_lookup(mode_index,
+                GSIZE_TO_POINTER((gsize)info->modes[j]));
             if (!mode_info) {
                 XRRFreeOutputInfo(info);
-                return snapshot_error(error, "RandR mode reference is invalid");
+                snapshot_error(error, "RandR mode reference is invalid");
+                g_hash_table_unref(mode_index);
+                return FALSE;
             }
             if (!mode_info->name || mode_info->nameLength <= 0 ||
                 mode_info->nameLength > (int)MC_TOPOLOGY_NAME_MAX_BYTES) {
                 XRRFreeOutputInfo(info);
-                return snapshot_error(error, "RandR mode name exceeds API bounds");
+                snapshot_error(error, "RandR mode name exceeds API bounds");
+                g_hash_table_unref(mode_index);
+                return FALSE;
             }
             gchar *raw_mode_name = g_strndup(mode_info->name,
                                                (gsize)mode_info->nameLength);
@@ -200,6 +220,7 @@ static gboolean collect_outputs(McXrandrSnapshot *snapshot, Display *display,
             g_free(raw_mode_name);
             if (!mode_name) {
                 XRRFreeOutputInfo(info);
+                g_hash_table_unref(mode_index);
                 return FALSE;
             }
             snapshot->modes[snapshot->mode_count++] = (McTopologyMode){
@@ -209,6 +230,7 @@ static gboolean collect_outputs(McXrandrSnapshot *snapshot, Display *display,
         }
         XRRFreeOutputInfo(info);
     }
+    g_hash_table_unref(mode_index);
     (void)root;
     return TRUE;
 }
