@@ -74,6 +74,8 @@ daemon_pid=$!
 wait_for_api
 gdbus call --system --dest org.maccontrol.Maccontrold1 --object-path /org/maccontrol/Maccontrold1 --method org.maccontrol.Maccontrold1.GetDisplayStatus >/dev/null
 gdbus call --system --dest org.maccontrol.Maccontrold1 --object-path /org/maccontrol/Maccontrold1 --method org.maccontrol.Maccontrold1.GetPowerProfileStatus >/dev/null
+gdbus call --system --dest org.maccontrol.Maccontrold1 --object-path /org/maccontrol/Maccontrold1 --method org.maccontrol.Maccontrold1.GetPolicyOwnershipStatus >"$tmp/policy-status"
+grep -q "known-systemd-units-only" "$tmp/policy-status" || { cat "$tmp/policy-status" >&2; exit 1; }
 kill "$bus_pid"
 wait "$bus_pid" 2>/dev/null || true
 bus_pid=

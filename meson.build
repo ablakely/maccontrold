@@ -9,7 +9,8 @@ inc = include_directories('include')
 service_lib = static_library('maccontrold-service',
   ['src/service.c', 'src/platform.c', 'src/observation.c', 'src/graphics.c',
    'src/switcheroo.c', 'src/upower.c', 'src/display.c',
-   'src/power_profiles.c', 'src/cpu_power.c', 'src/battery.c'],
+   'src/power_profiles.c', 'src/cpu_power.c', 'src/battery.c',
+   'src/policy_services.c'],
   include_directories: inc,
   dependencies: [glib_dep, gio_dep])
 

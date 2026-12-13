@@ -52,6 +52,7 @@ GVariant *mc_cpu_power_status(const struct mc_platform_roots *roots,
                               GVariant **capabilities);
 GVariant *mc_battery_threshold_status(const struct mc_platform_roots *roots,
                                       GVariant **capabilities);
+GVariant *mc_policy_services_status(GVariant *systemd_units, GError **error);
 
 struct mc_service *mc_service_register(GDBusConnection *connection,
     const struct mc_platform_roots *roots, GError **error);

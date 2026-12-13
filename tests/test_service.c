@@ -735,6 +735,178 @@ static void test_battery_charge_threshold_readback(
     g_variant_unref(reply);
 }
 
+static void test_policy_service_diagnostics(void)
+{
+    GVariantBuilder units;
+    g_variant_builder_init(&units, G_VARIANT_TYPE("a(ssssssouso)"));
+    g_variant_builder_add(&units, "(ssssssouso)", "tlp.service",
+        "TLP system service", "loaded", "active", "running", "",
+        "/org/freedesktop/systemd1/unit/tlp_2eservice", 0U, "", "/");
+    g_variant_builder_add(&units, "(ssssssouso)", "cups.service",
+        "CUPS Scheduler", "loaded", "active", "running", "",
+        "/org/freedesktop/systemd1/unit/cups_2eservice", 0U, "", "/");
+    g_variant_builder_add(&units, "(ssssssouso)",
+        "power-profiles-daemon.service", "Power Profiles Daemon", "loaded",
+        "inactive", "dead", "", "/org/freedesktop/systemd1/unit/ppd_2eservice",
+        0U, "", "/");
+    GVariant *input = g_variant_ref_sink(g_variant_builder_end(&units));
+    GError *error = NULL;
+    GVariant *status = mc_policy_services_status(input, &error);
+    g_assert_no_error(error);
+    g_assert_nonnull(status);
+    const gchar *coverage = NULL, *attribution = NULL;
+    g_assert_true(g_variant_lookup(status, "coverage", "&s", &coverage));
+    g_assert_cmpstr(coverage, ==, "known-systemd-units-only");
+    g_assert_true(g_variant_lookup(status, "owner-attribution", "&s",
+                                   &attribution));
+    g_assert_cmpstr(attribution, ==, "not-provided-by-systemd");
+    GVariant *observed = g_variant_lookup_value(status,
+        "observed-policy-services", G_VARIANT_TYPE("a(sa{sv})"));
+    g_assert_nonnull(observed);
+    g_assert_cmpuint(g_variant_n_children(observed), ==, 2U);
+    GVariant *possible = g_variant_lookup_value(status,
+        "possible-policy-conflicts", G_VARIANT_TYPE("as"));
+    g_assert_nonnull(possible);
+    g_assert_cmpuint(g_variant_n_children(possible), ==, 1U);
+    const gchar *unit_name = NULL;
+    g_variant_get_child(possible, 0U, "&s", &unit_name);
+    g_assert_cmpstr(unit_name, ==, "tlp.service");
+    g_variant_unref(possible);
+    g_variant_unref(observed);
+    g_variant_unref(status);
+    g_variant_unref(input);
+
+    GVariant *malformed = g_variant_ref_sink(g_variant_new_strv(NULL, 0));
+    status = mc_policy_services_status(malformed, &error);
+    g_assert_null(status);
+    g_assert_error(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT);
+    g_clear_error(&error);
+    g_variant_unref(malformed);
+}
+
+static void test_policy_status_provider_unavailable(
+    struct test_fixture *fixture, gconstpointer data)
+{
+    (void)data;
+    GError *error = NULL;
+    GVariant *reply = call_method(fixture, "GetPolicyOwnershipStatus",
+                                  g_variant_new("()"), &error);
+    g_assert_no_error(error);
+    GVariant *status = g_variant_get_child_value(reply, 0U);
+    gboolean available = TRUE;
+    const gchar *state = NULL, *coverage = NULL;
+    g_assert_true(g_variant_lookup(status, "provider-available", "b",
+                                   &available));
+    g_assert_false(available);
+    g_assert_true(g_variant_lookup(status, "provider-state", "&s", &state));
+    g_assert_cmpstr(state, ==, "unavailable");
+    g_assert_true(g_variant_lookup(status, "coverage", "&s", &coverage));
+    g_assert_cmpstr(coverage, ==, "known-systemd-units-only");
+    g_variant_unref(status);
+    g_variant_unref(reply);
+}
+
+static const gchar fake_systemd_xml[] =
+    "<node><interface name='org.freedesktop.systemd1.Manager'>"
+    "<method name='ListUnits'><arg type='a(ssssssouso)' direction='out'/>"
+    "</method></interface></node>";
+
+static void fake_systemd_method_call(GDBusConnection *connection,
+    const gchar *sender, const gchar *object_path, const gchar *interface_name,
+    const gchar *method_name, GVariant *parameters,
+    GDBusMethodInvocation *invocation, gpointer user_data)
+{
+    (void)connection;
+    (void)sender;
+    (void)object_path;
+    (void)interface_name;
+    (void)parameters;
+    (void)user_data;
+    if (g_strcmp0(method_name, "ListUnits") != 0) {
+        g_dbus_method_invocation_return_error(invocation, G_DBUS_ERROR,
+            G_DBUS_ERROR_UNKNOWN_METHOD, "Unsupported fake method");
+        return;
+    }
+    GVariantBuilder units;
+    g_variant_builder_init(&units, G_VARIANT_TYPE("a(ssssssouso)"));
+    g_variant_builder_add(&units, "(ssssssouso)", "tuned.service",
+        "TuneD service", "loaded", "active", "running", "",
+        "/org/freedesktop/systemd1/unit/tuned_2eservice", 0U, "", "/");
+    g_dbus_method_invocation_return_value(invocation,
+        g_variant_new("(@a(ssssssouso))", g_variant_builder_end(&units)));
+}
+
+static void test_policy_status_active_manager(
+    struct test_fixture *fixture, gconstpointer data)
+{
+    (void)data;
+    if (g_getenv("MC_SKIP_PROVIDER_DBUS")) {
+        g_test_skip("Private systemd-manager D-Bus call triggers this host GLib/GIO worker-thread LeakSanitizer allocation; the bounded parser remains sanitizer-tested");
+        return;
+    }
+    mc_service_unregister(fixture->service);
+    fixture->service = NULL;
+    GError *error = NULL;
+    GDBusNodeInfo *node = g_dbus_node_info_new_for_xml(fake_systemd_xml, &error);
+    g_assert_no_error(error);
+    const GDBusInterfaceVTable vtable = {
+        .method_call = fake_systemd_method_call
+    };
+    guint registration = g_dbus_connection_register_object(fixture->connection,
+        "/org/freedesktop/systemd1", node->interfaces[0], &vtable, NULL,
+        NULL, &error);
+    g_assert_no_error(error);
+    g_assert_cmpuint(registration, >, 0U);
+    GVariant *name_reply = g_dbus_connection_call_sync(fixture->connection,
+        "org.freedesktop.DBus", "/org/freedesktop/DBus",
+        "org.freedesktop.DBus", "RequestName",
+        g_variant_new("(su)", "org.freedesktop.systemd1", 0U),
+        G_VARIANT_TYPE("(u)"), G_DBUS_CALL_FLAGS_NONE, 1000, NULL, &error);
+    g_assert_no_error(error);
+    guint32 name_result = 0U;
+    g_variant_get(name_reply, "(u)", &name_result);
+    g_assert_cmpuint(name_result, ==, 1U);
+    g_variant_unref(name_reply);
+    fixture->service = mc_service_register(fixture->connection,
+                                            &fixture->roots, &error);
+    g_assert_no_error(error);
+    g_assert_nonnull(fixture->service);
+
+    gboolean observed_active = FALSE;
+    for (guint attempt = 0U; attempt < 100U && !observed_active; attempt++) {
+        while (g_main_context_iteration(NULL, FALSE)) { }
+        GVariant *reply = call_method(fixture, "GetPolicyOwnershipStatus",
+                                      g_variant_new("()"), &error);
+        g_assert_no_error(error);
+        GVariant *status = g_variant_get_child_value(reply, 0U);
+        const gchar *state = NULL;
+        if (g_variant_lookup(status, "provider-state", "&s", &state) &&
+            g_strcmp0(state, "fresh") == 0) {
+            GVariant *possible = g_variant_lookup_value(status,
+                "possible-policy-conflicts", G_VARIANT_TYPE("as"));
+            g_assert_nonnull(possible);
+            if (g_variant_n_children(possible) == 1U) {
+                const gchar *unit_name = NULL;
+                g_variant_get_child(possible, 0U, "&s", &unit_name);
+                observed_active = g_strcmp0(unit_name, "tuned.service") == 0;
+            }
+            g_clear_pointer(&possible, g_variant_unref);
+        }
+        g_variant_unref(status);
+        g_variant_unref(reply);
+        if (!observed_active) g_usleep(10 * 1000);
+    }
+    g_assert_true(observed_active);
+    (void)g_dbus_connection_call_sync(fixture->connection,
+        "org.freedesktop.DBus", "/org/freedesktop/DBus",
+        "org.freedesktop.DBus", "ReleaseName",
+        g_variant_new("(s)", "org.freedesktop.systemd1"),
+        G_VARIANT_TYPE("(u)"), G_DBUS_CALL_FLAGS_NONE, 1000, NULL, &error);
+    g_assert_no_error(error);
+    g_dbus_connection_unregister_object(fixture->connection, registration);
+    g_dbus_node_info_unref(node);
+}
+
 static void test_graphics_runtime_safety(struct test_fixture *fixture,
                                          gconstpointer data)
 {
@@ -1823,6 +1995,14 @@ int main(int argc, char **argv)
     g_test_add("/dbus/battery-charge-threshold-readback",
         struct test_fixture, NULL, setup_fixture,
         test_battery_charge_threshold_readback, teardown_fixture);
+    g_test_add_func("/providers/policy-service-diagnostics",
+                    test_policy_service_diagnostics);
+    g_test_add("/dbus/policy-status-provider-unavailable",
+        struct test_fixture, NULL, setup_fixture,
+        test_policy_status_provider_unavailable, teardown_fixture);
+    g_test_add("/dbus/policy-status-active-manager",
+        struct test_fixture, NULL, setup_fixture,
+        test_policy_status_active_manager, teardown_fixture);
     g_test_add("/dbus/malformed-unsupported", struct test_fixture, NULL,
         setup_fixture, test_malformed_and_unsupported_calls, teardown_fixture);
     g_test_add_func("/providers/switcheroo-bounds",

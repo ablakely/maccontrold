@@ -34,6 +34,9 @@ struct mc_service {
     gint64 cpu_power_observed_monotonic_us;
     GVariant *battery_threshold_snapshot;
     gint64 battery_threshold_observed_monotonic_us;
+    GVariant *policy_services_snapshot;
+    gint64 policy_services_observed_monotonic_us;
+    gboolean policy_services_pending;
     gboolean closing;
     gint64 snapshot_max_age_us;
 };
@@ -55,6 +58,7 @@ static void service_unref(struct mc_service *service)
     g_clear_pointer(&service->power_profile_snapshot, g_variant_unref);
     g_clear_pointer(&service->cpu_power_snapshot, g_variant_unref);
     g_clear_pointer(&service->battery_threshold_snapshot, g_variant_unref);
+    g_clear_pointer(&service->policy_services_snapshot, g_variant_unref);
     g_strfreev(service->capabilities);
     g_clear_pointer(&service->introspection, g_dbus_node_info_unref);
     g_clear_object(&service->provider_cancellable);
@@ -68,6 +72,7 @@ static void service_unref(struct mc_service *service)
 static void query_switcheroo(struct mc_service *service);
 static void query_upower(struct mc_service *service);
 static void query_power_profiles(struct mc_service *service);
+static void query_policy_services(struct mc_service *service);
 
 static const gchar introspection_xml[] =
     "<node>"
@@ -95,6 +100,9 @@ static const gchar introspection_xml[] =
     "   <arg name='status' type='a{sv}' direction='out'/>"
     "  </method>"
     "  <method name='GetCpuPowerStatus'>"
+    "   <arg name='status' type='a{sv}' direction='out'/>"
+    "  </method>"
+    "  <method name='GetPolicyOwnershipStatus'>"
     "   <arg name='status' type='a{sv}' direction='out'/>"
     "  </method>"
     " </interface>"
@@ -154,6 +162,48 @@ static void return_power_status(struct mc_service *service,
         g_variant_builder_add(&status, "{sv}",
             "charge-threshold-snapshot-age-usec",
             g_variant_new_uint64((guint64)threshold_age));
+    g_dbus_method_invocation_return_value(invocation,
+        g_variant_new("(@a{sv})", g_variant_builder_end(&status)));
+}
+
+static void return_policy_services_status(struct mc_service *service,
+                                          GDBusMethodInvocation *invocation)
+{
+    GVariantBuilder status;
+    g_variant_builder_init(&status, G_VARIANT_TYPE("a{sv}"));
+    gint64 now = g_get_monotonic_time();
+    gint64 age = service->policy_services_observed_monotonic_us > 0 &&
+        now >= service->policy_services_observed_monotonic_us
+        ? now - service->policy_services_observed_monotonic_us : -1;
+    gboolean fresh = service->policy_services_snapshot && age >= 0 &&
+        age <= service->snapshot_max_age_us;
+    if (service->policy_services_snapshot) {
+        GVariantIter iter;
+        const gchar *key = NULL;
+        GVariant *value = NULL;
+        g_variant_iter_init(&iter, service->policy_services_snapshot);
+        while (g_variant_iter_next(&iter, "{&sv}", &key, &value)) {
+            if (g_strcmp0(key, "provider-state") == 0) {
+                g_variant_unref(value);
+                value = g_variant_ref_sink(g_variant_new_string(
+                    fresh ? "fresh" : "stale"));
+            }
+            g_variant_builder_add(&status, "{sv}", key, value);
+            g_variant_unref(value);
+        }
+    } else {
+        g_variant_builder_add(&status, "{sv}", "provider-available",
+                              g_variant_new_boolean(FALSE));
+        g_variant_builder_add(&status, "{sv}", "provider-state",
+                              g_variant_new_string("unavailable"));
+        g_variant_builder_add(&status, "{sv}", "coverage",
+                              g_variant_new_string("known-systemd-units-only"));
+        g_variant_builder_add(&status, "{sv}", "owner-attribution",
+                              g_variant_new_string("not-provided-by-systemd"));
+    }
+    if (age >= 0)
+        g_variant_builder_add(&status, "{sv}", "snapshot-age-usec",
+                              g_variant_new_uint64((guint64)age));
     g_dbus_method_invocation_return_value(invocation,
         g_variant_new("(@a{sv})", g_variant_builder_end(&status)));
 }
@@ -373,6 +423,7 @@ static gboolean refresh_timer(gpointer user_data)
     query_switcheroo(service);
     query_upower(service);
     query_power_profiles(service);
+    query_policy_services(service);
     return G_SOURCE_CONTINUE;
 }
 
@@ -707,6 +758,57 @@ static void query_power_profiles(struct mc_service *service)
     power_profile_query_owner(request);
 }
 
+struct policy_services_request {
+    struct mc_service *service;
+};
+
+static void policy_services_done(GObject *source, GAsyncResult *result,
+                                 gpointer user_data)
+{
+    struct policy_services_request *request = user_data;
+    struct mc_service *service = request->service;
+    GError *error = NULL;
+    GVariant *reply = g_dbus_connection_call_finish(
+        G_DBUS_CONNECTION(source), result, &error);
+    GVariant *units = reply
+        ? g_variant_get_child_value(reply, 0U) : NULL;
+    if (!service->closing && units) {
+        GVariant *status = mc_policy_services_status(units, &error);
+        if (status) {
+            g_clear_pointer(&service->policy_services_snapshot, g_variant_unref);
+            service->policy_services_snapshot = g_variant_ref_sink(status);
+            service->policy_services_observed_monotonic_us =
+                g_get_monotonic_time();
+        }
+    }
+    if (error) {
+        g_debug("systemd policy service discovery unavailable: %s",
+                error->message);
+        g_error_free(error);
+    }
+    g_clear_pointer(&units, g_variant_unref);
+    g_clear_pointer(&reply, g_variant_unref);
+    service->policy_services_pending = FALSE;
+    service_unref(service);
+    g_free(request);
+}
+
+static void query_policy_services(struct mc_service *service)
+{
+    if (service->closing || service->policy_services_pending ||
+        g_dbus_connection_is_closed(service->connection)) return;
+    struct policy_services_request *request =
+        g_try_new0(struct policy_services_request, 1);
+    if (!request) return;
+    request->service = service_ref(service);
+    service->policy_services_pending = TRUE;
+    g_dbus_connection_call(service->connection, "org.freedesktop.systemd1",
+        "/org/freedesktop/systemd1", "org.freedesktop.systemd1.Manager",
+        "ListUnits", NULL, G_VARIANT_TYPE("(a(ssssssouso))"),
+        G_DBUS_CALL_FLAGS_NO_AUTO_START, 750,
+        service->provider_cancellable, policy_services_done, request);
+}
+
 static void method_call(GDBusConnection *connection, const gchar *sender,
                         const gchar *object_path, const gchar *interface_name,
                         const gchar *method_name, GVariant *parameters,
@@ -883,6 +985,8 @@ static void method_call(GDBusConnection *connection, const gchar *sender,
                                   g_variant_new_uint64((guint64)age));
         g_dbus_method_invocation_return_value(invocation,
             g_variant_new("(@a{sv})", g_variant_builder_end(&status)));
+    } else if (g_strcmp0(method_name, "GetPolicyOwnershipStatus") == 0) {
+        return_policy_services_status(service, invocation);
     } else {
         g_dbus_method_invocation_return_error(invocation, G_DBUS_ERROR,
             G_DBUS_ERROR_UNKNOWN_METHOD, "Unsupported method: %s", method_name);
@@ -950,6 +1054,7 @@ struct mc_service *mc_service_register_with_options(
     query_switcheroo(service);
     query_upower(service);
     query_power_profiles(service);
+    query_policy_services(service);
     return service;
 fail:
     mc_service_unregister(service);

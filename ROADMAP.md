@@ -21,6 +21,7 @@
 - [x] Read bounded UPower battery/AC observations and power-profile telemetry from documented read-only D-Bus properties; charge-threshold readback is provided by the standard power-supply sysfs ABI; changes remain unsupported.
 - [x] Discover supported standard power-profiles-daemon profiles and active/degraded state through modern and legacy D-Bus aliases; no policy mutation is performed.
 - [x] Read standard cpufreq governor/frequency/EPP and bounded RAPL package/constraint capabilities without sampling energy counters or writing limits.
+- [x] Report a bounded list of known systemd power-policy service states as possible conflicts, while explicitly stating that unit activity is not proof of hardware policy ownership.
 - [x] Read standard battery charge-threshold attributes from battery supplies only; expose validated values independently from UPower, with no write path.
 - [x] Read backlight and keyboard-backlight capability/brightness observations from standard kernel sysfs, with bounds and stale-aware D-Bus output.
 - [x] Verify provider absence independently: startup and provider loss do not require macfand, UPower, switcheroo-control, or power-profiles-daemon; stale readings are distinct from fresh capability advertisements.
@@ -195,4 +196,13 @@ Read-only C/GLib/GIO service foundation exists on `codex/read-only-service-found
 - Normal `-Werror` build and private-D-Bus Meson suite passed. ASan/UBSan and GCC `-fanalyzer` builds and suites also passed; the sanitizer build skips provider `Properties.GetAll` integration cases because this host GLib/GIO build reports a worker-thread allocation leak. Session, reconnect (including 200 concurrent cached requests), and disposable system-type bus smoke scripts passed.
 - The ABI allows those attributes to be writable at kernel level, but maccontrold opens them with `O_RDONLY` and implements no mutation API. See the [kernel power-supply ABI](https://github.com/torvalds/linux/blob/master/Documentation/ABI/testing/sysfs-class-power) and [power-supply class guide](https://docs.kernel.org/power/power_supply_class.html).
 - No host battery threshold was read or changed; physical battery capability remains unqualified.
-- Next: design read-only policy-owner diagnostics from standard service/provider state and document which policy interfaces maccontrold will never claim while another manager is active.
+- Next: review typed mutation authorization only after the affected provider supports capability validation, ownership checks, observed-result reporting, and rollback; read-only unit observations do not establish control ownership.
+
+## Policy service diagnostics (2026-12-13)
+
+- Added `GetPolicyOwnershipStatus`, backed by an asynchronous 750 ms `systemd1.Manager.ListUnits` request with no service activation. It reports observed state for a bounded list of common systemd power managers and labels active/activating matches as *possible conflicts*.
+- The response states `known-systemd-units-only` coverage and `not-provided-by-systemd` ownership attribution. Sysfs CPU/RAPL values do not identify their last writer; this diagnostic is not ownership proof and must not authorize future policy writes.
+- Parser tests cover active TLP, inactive power-profiles-daemon, unrelated active services, malformed reply types, and unavailable-provider status. A private-bus integration test returns a synthetic active `tuned.service` from ListUnits and verifies the possible-conflict response.
+- Normal and GCC `-fanalyzer` suites pass, including the positive systemd D-Bus path. ASan/UBSan passes for the parser and other service tests; the private systemd D-Bus round trip is skipped there because this host GLib/GIO runtime reports a 140-byte worker-thread allocation leak in D-Bus message decoding.
+- The disposable system-type bus smoke verifies the new method is registered and returns bounded known-unit coverage when systemd is absent. No host service state was queried for feature qualification, and no policy was changed.
+- Next: keep mutation work behind provider-specific validation and explicit authorization; sysfs values plus unit state cannot safely establish who owns CPU or RAPL policy.

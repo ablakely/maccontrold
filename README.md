@@ -2,7 +2,7 @@
 
 MacControl's independent Linux platform-management service. It coordinates capability-aware graphics, display, CPU/power, battery, backlight, inventory and diagnostics providers for macctl and MacApplet.
 
-**Status:** the `codex/read-only-service-foundation` branch contains a buildable read-only system service, cached platform inventory, runtime-aware DRM enumeration, optional switcheroo-control launch metadata, bounded UPower battery/AC observations, power-profile status, CPU frequency/EPP and RAPL capability discovery, kernel backlight discovery, and standard battery charge-threshold readback.
+**Status:** the `codex/read-only-service-foundation` branch contains a buildable read-only system service, cached platform inventory, runtime-aware DRM enumeration, optional switcheroo-control launch metadata, bounded UPower battery/AC observations, power-profile status, CPU frequency/EPP and RAPL capability discovery, kernel backlight discovery, standard battery charge-threshold readback, and advisory systemd policy-service diagnostics.
 
 ## Design
 

@@ -25,5 +25,8 @@
     <method name="GetCpuPowerStatus">
       <arg name="status" type="a{sv}" direction="out"/>
     </method>
+    <method name="GetPolicyOwnershipStatus">
+      <arg name="status" type="a{sv}" direction="out"/>
+    </method>
   </interface>
 </node>
