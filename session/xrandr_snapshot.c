@@ -73,7 +73,7 @@ static gchar *find_mode_name(const McXrandrSnapshot *snapshot,
 {
     for (int i = 0; i < resources->nmode; i++) {
         if (resources->modes[i].id == id) {
-            if (resources->modes[i].nameLength <= 0 ||
+            if (!resources->modes[i].name || resources->modes[i].nameLength <= 0 ||
                 resources->modes[i].nameLength >
                     (int)MC_TOPOLOGY_NAME_MAX_BYTES)
                 return NULL;
@@ -138,8 +138,10 @@ static gboolean collect_outputs(McXrandrSnapshot *snapshot, Display *display,
         XRROutputInfo *info = XRRGetOutputInfo(display, resources,
                                                 resources->outputs[i]);
         if (!info) return snapshot_error(error, "RandR output query failed");
-        if (info->nameLen <= 0 || info->nameLen > (int)MC_TOPOLOGY_NAME_MAX_BYTES ||
+        if (!info->name || info->nameLen <= 0 ||
+            info->nameLen > (int)MC_TOPOLOGY_NAME_MAX_BYTES ||
             info->nmode < 0 || info->nmode > (int)MC_TOPOLOGY_MAX_MODES ||
+            (info->nmode && !info->modes) ||
             snapshot->mode_count + info->nmode >
                 (int)MC_TOPOLOGY_MAX_TOTAL_MODES) {
             XRRFreeOutputInfo(info);
@@ -156,6 +158,7 @@ static gboolean collect_outputs(McXrandrSnapshot *snapshot, Display *display,
         snapshot->output_ids[snapshot->output_count - 1] = resources->outputs[i];
         output->name = name;
         output->mode_count = (guint)info->nmode;
+        output->mode_offset = (guint)snapshot->mode_count;
         output->active = info->connection == RR_Connected && info->crtc != None;
         output->current_mode = NULL;
         output->provider_name = NULL;
@@ -185,7 +188,7 @@ static gboolean collect_outputs(McXrandrSnapshot *snapshot, Display *display,
                 XRRFreeOutputInfo(info);
                 return snapshot_error(error, "RandR mode reference is invalid");
             }
-            if (mode_info->nameLength <= 0 ||
+            if (!mode_info->name || mode_info->nameLength <= 0 ||
                 mode_info->nameLength > (int)MC_TOPOLOGY_NAME_MAX_BYTES) {
                 XRRFreeOutputInfo(info);
                 return snapshot_error(error, "RandR mode name exceeds API bounds");
@@ -330,7 +333,10 @@ McXrandrSnapshot *mc_xrandr_snapshot_new(Display *display, GError **error)
     }
     if (resources->nmode < 0 || resources->ncrtc < 0 ||
         resources->nmode > (int)MC_TOPOLOGY_MAX_TOTAL_MODES ||
-        resources->ncrtc > (int)MC_TOPOLOGY_MAX_OUTPUTS) {
+        resources->ncrtc > (int)MC_TOPOLOGY_MAX_OUTPUTS ||
+        (resources->nmode && !resources->modes) ||
+        (resources->ncrtc && !resources->crtcs) ||
+        (resources->noutput && !resources->outputs)) {
         XRRFreeScreenResources(resources);
         snapshot_error(error, "RandR screen resources exceed API bounds");
         return NULL;

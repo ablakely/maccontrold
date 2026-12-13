@@ -26,6 +26,7 @@ typedef struct {
 typedef struct {
     const gchar *name;
     guint mode_count;
+    guint mode_offset;
     gboolean active;
     const gchar *current_mode;
     const gchar *provider_name;
