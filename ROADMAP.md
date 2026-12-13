@@ -18,9 +18,10 @@
 - [x] Enumerate DRM cards from sysfs, checking runtime status before reading PCI identity. Suspended devices are represented with identity unqueried; no render node or GPU telemetry is opened.
 - [x] Query switcheroo-control devices with bounded asynchronous calls and keep its observations distinct from DRM identity, without waking suspended GPUs.
 - [x] Expose fresh per-process PRIME launch metadata as capability-discovered observations; distinguish that metadata from observed GPU state and desired policy.
-- [x] Read bounded UPower battery/AC observations and power-profile telemetry from documented read-only D-Bus properties; charge thresholds remain separate work.
+- [x] Read bounded UPower battery/AC observations and power-profile telemetry from documented read-only D-Bus properties; charge-threshold readback is provided by the standard power-supply sysfs ABI; changes remain unsupported.
 - [x] Discover supported standard power-profiles-daemon profiles and active/degraded state through modern and legacy D-Bus aliases; no policy mutation is performed.
 - [x] Read standard cpufreq governor/frequency/EPP and bounded RAPL package/constraint capabilities without sampling energy counters or writing limits.
+- [x] Read standard battery charge-threshold attributes from battery supplies only; expose validated values independently from UPower, with no write path.
 - [x] Read backlight and keyboard-backlight capability/brightness observations from standard kernel sysfs, with bounds and stale-aware D-Bus output.
 - [x] Verify provider absence independently: startup and provider loss do not require macfand, UPower, switcheroo-control, or power-profiles-daemon; stale readings are distinct from fresh capability advertisements.
 
@@ -184,3 +185,14 @@ Read-only C/GLib/GIO service foundation exists on `codex/read-only-service-found
 - DESTDIR install staging passed for the binary, API XML, system D-Bus service/policy, systemd unit and sysusers file. Offline systemd verification passed with temporary dbus.service/dbus.socket placeholders; security exposure score remains 2.8 (OK).
 - Host-backed status smoke read only DMI/CPU/kernel/memory identity, DRM runtime state/active-card identity, backlight attributes, CPU cpufreq/EPP attributes, and RAPL range/constraint metadata. It did not sample the energy counter or write a governor, EPP, RAPL constraint, brightness, thermal control, GPU state, or any host power policy.
 - Next: qualify sanitizer/analyzer and the disposable system bus, then investigate standard charge-threshold capability discovery and conflicts with existing CPU/power policy services.
+
+
+## Battery charge-threshold readback checkpoint (2026-12-13)
+
+- Added bounded read-only discovery for standard `charge_control_start_threshold` and `charge_control_end_threshold` attributes on supplies reporting `type=Battery`. Values outside 0–100, malformed values, and contradictory start/end pairs are omitted. Non-battery supplies are ignored.
+- `GetPowerStatus` exposes charge threshold observations and freshness independently of UPower presence. `battery.charge-threshold-read` is advertised only when a valid value was observed. No setter or arbitrary sysfs access is exposed.
+- Synthetic fixtures verify a valid BAT0 (50/80), contradictory BAT1, malformed BAT2, and an AC supply containing a misleading threshold attribute. The service test verifies UPower remains unavailable while threshold readback is fresh.
+- Normal `-Werror` build and private-D-Bus Meson suite passed. ASan/UBSan and GCC `-fanalyzer` builds and suites also passed; the sanitizer build skips provider `Properties.GetAll` integration cases because this host GLib/GIO build reports a worker-thread allocation leak. Session, reconnect (including 200 concurrent cached requests), and disposable system-type bus smoke scripts passed.
+- The ABI allows those attributes to be writable at kernel level, but maccontrold opens them with `O_RDONLY` and implements no mutation API. See the [kernel power-supply ABI](https://github.com/torvalds/linux/blob/master/Documentation/ABI/testing/sysfs-class-power) and [power-supply class guide](https://docs.kernel.org/power/power_supply_class.html).
+- No host battery threshold was read or changed; physical battery capability remains unqualified.
+- Next: design read-only policy-owner diagnostics from standard service/provider state and document which policy interfaces maccontrold will never claim while another manager is active.

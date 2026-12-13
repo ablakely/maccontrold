@@ -32,6 +32,8 @@ struct mc_service {
     gboolean power_profile_pending;
     GVariant *cpu_power_snapshot;
     gint64 cpu_power_observed_monotonic_us;
+    GVariant *battery_threshold_snapshot;
+    gint64 battery_threshold_observed_monotonic_us;
     gboolean closing;
     gint64 snapshot_max_age_us;
 };
@@ -52,6 +54,7 @@ static void service_unref(struct mc_service *service)
     g_clear_pointer(&service->display_snapshot, g_variant_unref);
     g_clear_pointer(&service->power_profile_snapshot, g_variant_unref);
     g_clear_pointer(&service->cpu_power_snapshot, g_variant_unref);
+    g_clear_pointer(&service->battery_threshold_snapshot, g_variant_unref);
     g_strfreev(service->capabilities);
     g_clear_pointer(&service->introspection, g_dbus_node_info_unref);
     g_clear_object(&service->provider_cancellable);
@@ -133,6 +136,24 @@ static void return_power_status(struct mc_service *service,
     if (age >= 0)
         g_variant_builder_add(&status, "{sv}", "snapshot-age-usec",
                               g_variant_new_uint64((guint64)age));
+    gint64 threshold_age =
+        service->battery_threshold_observed_monotonic_us > 0 &&
+        now >= service->battery_threshold_observed_monotonic_us
+        ? now - service->battery_threshold_observed_monotonic_us : -1;
+    gboolean threshold_available = service->battery_threshold_snapshot &&
+        g_variant_n_children(service->battery_threshold_snapshot) > 0U;
+    gboolean threshold_fresh = threshold_available && threshold_age >= 0 &&
+        threshold_age <= service->snapshot_max_age_us;
+    if (service->battery_threshold_snapshot)
+        g_variant_builder_add(&status, "{sv}", "charge-thresholds",
+                              service->battery_threshold_snapshot);
+    g_variant_builder_add(&status, "{sv}", "charge-threshold-provider-state",
+        g_variant_new_string(!threshold_available ? "unavailable"
+            : threshold_fresh ? "fresh" : "stale"));
+    if (threshold_age >= 0)
+        g_variant_builder_add(&status, "{sv}",
+            "charge-threshold-snapshot-age-usec",
+            g_variant_new_uint64((guint64)threshold_age));
     g_dbus_method_invocation_return_value(invocation,
         g_variant_new("(@a{sv})", g_variant_builder_end(&status)));
 }
@@ -147,6 +168,9 @@ static void refresh_platform_snapshot(struct mc_service *service)
     GVariant *cpu_capability_variant = NULL;
     GVariant *cpu_power_variant = mc_cpu_power_status(&service->roots,
                                                        &cpu_capability_variant);
+    GVariant *battery_threshold_capability_variant = NULL;
+    GVariant *battery_threshold_variant = mc_battery_threshold_status(
+        &service->roots, &battery_threshold_capability_variant);
     GVariant *drm_devices = g_variant_ref_sink(mc_graphics_devices(&service->roots));
     gboolean drm_present = g_variant_n_children(drm_devices) > 0U;
     GVariantBuilder graphics_builder;
@@ -217,9 +241,12 @@ static void refresh_platform_snapshot(struct mc_service *service)
     gsize display_capability_count =
         g_variant_n_children(display_capability_variant);
     gsize cpu_capability_count = g_variant_n_children(cpu_capability_variant);
+    gsize battery_capability_count =
+        g_variant_n_children(battery_threshold_capability_variant);
     gchar **capabilities = g_try_new0(gchar *, capability_count +
         graphics_capability_count + extra_capability_count +
-        display_capability_count + cpu_capability_count + 1U);
+        display_capability_count + cpu_capability_count +
+        battery_capability_count + 1U);
     if (capabilities) {
         for (gsize i = 0; i < capability_count; i++) {
             GVariant *child = g_variant_get_child_value(capability_variant, i);
@@ -289,10 +316,24 @@ static void refresh_platform_snapshot(struct mc_service *service)
             }
             next_capability++;
         }
+        for (gsize i = 0; capabilities && i < battery_capability_count; i++) {
+            GVariant *child = g_variant_get_child_value(
+                battery_threshold_capability_variant, i);
+            capabilities[next_capability] =
+                g_strdup(g_variant_get_string(child, NULL));
+            g_variant_unref(child);
+            if (!capabilities[next_capability]) {
+                g_strfreev(capabilities);
+                capabilities = NULL;
+                break;
+            }
+            next_capability++;
+        }
     }
     g_variant_unref(capability_variant);
     g_variant_unref(display_capability_variant);
     g_variant_unref(cpu_capability_variant);
+    g_variant_unref(battery_threshold_capability_variant);
     gint64 observed = g_get_monotonic_time();
     (void)mc_observation_update(service->platform_snapshot,
                                 properties, observed);
@@ -315,6 +356,12 @@ static void refresh_platform_snapshot(struct mc_service *service)
         g_clear_pointer(&service->cpu_power_snapshot, g_variant_unref);
         service->cpu_power_snapshot = g_variant_ref_sink(cpu_power_variant);
         service->cpu_power_observed_monotonic_us = observed;
+    }
+    if (battery_threshold_variant) {
+        g_clear_pointer(&service->battery_threshold_snapshot, g_variant_unref);
+        service->battery_threshold_snapshot =
+            g_variant_ref_sink(battery_threshold_variant);
+        service->battery_threshold_observed_monotonic_us = observed;
     }
 }
 

@@ -148,6 +148,26 @@ static void teardown_fixture(struct test_fixture *fixture,
             "class/powercap/amd-rapl:0/constraint_0_power_limit_uw", NULL),
         g_build_filename(fixture->sysfs_root,
             "class/powercap/amd-rapl:0/constraint_0_max_power_uw", NULL),
+        g_build_filename(fixture->sysfs_root,
+            "class/power_supply/BAT0/type", NULL),
+        g_build_filename(fixture->sysfs_root,
+            "class/power_supply/BAT0/charge_control_start_threshold", NULL),
+        g_build_filename(fixture->sysfs_root,
+            "class/power_supply/BAT0/charge_control_end_threshold", NULL),
+        g_build_filename(fixture->sysfs_root,
+            "class/power_supply/BAT1/type", NULL),
+        g_build_filename(fixture->sysfs_root,
+            "class/power_supply/BAT1/charge_control_start_threshold", NULL),
+        g_build_filename(fixture->sysfs_root,
+            "class/power_supply/BAT1/charge_control_end_threshold", NULL),
+        g_build_filename(fixture->sysfs_root,
+            "class/power_supply/AC/type", NULL),
+        g_build_filename(fixture->sysfs_root,
+            "class/power_supply/AC/charge_control_end_threshold", NULL),
+        g_build_filename(fixture->sysfs_root,
+            "class/power_supply/BAT2/type", NULL),
+        g_build_filename(fixture->sysfs_root,
+            "class/power_supply/BAT2/charge_control_end_threshold", NULL),
         g_strdup(fixture->os_release)
     };
     for (guint i = 0; i < G_N_ELEMENTS(paths); i++) {
@@ -624,6 +644,93 @@ static void test_cpu_power_sysfs_observations(
     g_assert_true(has_frequency);
     g_assert_true(has_epp);
     g_assert_true(has_rapl);
+    g_variant_unref(caps);
+    g_variant_unref(reply);
+}
+
+static void test_battery_charge_threshold_readback(
+    struct test_fixture *fixture, gconstpointer data)
+{
+    (void)data;
+    mc_service_unregister(fixture->service);
+    fixture->service = NULL;
+    write_fixture_file(fixture->sysfs_root,
+        "class/power_supply/BAT0/type", "Battery\n");
+    write_fixture_file(fixture->sysfs_root,
+        "class/power_supply/BAT0/charge_control_start_threshold", "50\n");
+    write_fixture_file(fixture->sysfs_root,
+        "class/power_supply/BAT0/charge_control_end_threshold", "80\n");
+    write_fixture_file(fixture->sysfs_root,
+        "class/power_supply/BAT1/type", "Battery\n");
+    write_fixture_file(fixture->sysfs_root,
+        "class/power_supply/BAT1/charge_control_start_threshold", "90\n");
+    write_fixture_file(fixture->sysfs_root,
+        "class/power_supply/BAT1/charge_control_end_threshold", "80\n");
+    write_fixture_file(fixture->sysfs_root,
+        "class/power_supply/AC/type", "Mains\n");
+    write_fixture_file(fixture->sysfs_root,
+        "class/power_supply/AC/charge_control_end_threshold", "100\n");
+    write_fixture_file(fixture->sysfs_root,
+        "class/power_supply/BAT2/type", "Battery\n");
+    write_fixture_file(fixture->sysfs_root,
+        "class/power_supply/BAT2/charge_control_end_threshold", "101\n");
+    const struct mc_service_options options = {
+        .platform_snapshot_max_age_us = 2 * G_USEC_PER_SEC,
+        .platform_refresh_interval_ms = 100U
+    };
+    GError *error = NULL;
+    fixture->service = mc_service_register_with_options(fixture->connection,
+        &fixture->roots, &options, &error);
+    g_assert_no_error(error);
+    g_assert_nonnull(fixture->service);
+
+    GVariant *reply = call_method(fixture, "GetPowerStatus",
+                                  g_variant_new("()"), &error);
+    g_assert_no_error(error);
+    GVariant *status = g_variant_get_child_value(reply, 0U);
+    const gchar *provider_state = NULL, *threshold_state = NULL;
+    gboolean upower_available = TRUE;
+    g_assert_true(g_variant_lookup(status, "provider-available", "b",
+                                   &upower_available));
+    g_assert_false(upower_available);
+    g_assert_true(g_variant_lookup(status, "provider-state", "&s",
+                                   &provider_state));
+    g_assert_cmpstr(provider_state, ==, "unavailable");
+    g_assert_true(g_variant_lookup(status, "charge-threshold-provider-state",
+                                   "&s", &threshold_state));
+    g_assert_cmpstr(threshold_state, ==, "fresh");
+    GVariant *thresholds = g_variant_lookup_value(status, "charge-thresholds",
+                                                   G_VARIANT_TYPE("a(sa{sv})"));
+    g_assert_nonnull(thresholds);
+    g_assert_cmpuint(g_variant_n_children(thresholds), ==, 1U);
+    const gchar *name = NULL;
+    GVariant *properties = NULL;
+    g_variant_get_child(thresholds, 0U, "(&s@a{sv})", &name, &properties);
+    g_assert_cmpstr(name, ==, "BAT0");
+    guint64 start = 0U, end = 0U;
+    g_assert_true(g_variant_lookup(properties,
+        "charge-start-threshold-percent", "t", &start));
+    g_assert_true(g_variant_lookup(properties,
+        "charge-end-threshold-percent", "t", &end));
+    g_assert_cmpuint(start, ==, 50U);
+    g_assert_cmpuint(end, ==, 80U);
+    g_variant_unref(properties);
+    g_variant_unref(thresholds);
+    g_variant_unref(status);
+    g_variant_unref(reply);
+
+    reply = call_method(fixture, "GetCapabilities", g_variant_new("()"),
+                        &error);
+    g_assert_no_error(error);
+    GVariant *caps = g_variant_get_child_value(reply, 0U);
+    gboolean threshold_capability = FALSE;
+    GVariantIter iter;
+    const gchar *capability = NULL;
+    g_variant_iter_init(&iter, caps);
+    while (g_variant_iter_next(&iter, "&s", &capability))
+        if (g_strcmp0(capability, "battery.charge-threshold-read") == 0)
+            threshold_capability = TRUE;
+    g_assert_true(threshold_capability);
     g_variant_unref(caps);
     g_variant_unref(reply);
 }
@@ -1713,6 +1820,9 @@ int main(int argc, char **argv)
         teardown_fixture);
     g_test_add("/dbus/cpu-power-observations", struct test_fixture, NULL,
         setup_fixture, test_cpu_power_sysfs_observations, teardown_fixture);
+    g_test_add("/dbus/battery-charge-threshold-readback",
+        struct test_fixture, NULL, setup_fixture,
+        test_battery_charge_threshold_readback, teardown_fixture);
     g_test_add("/dbus/malformed-unsupported", struct test_fixture, NULL,
         setup_fixture, test_malformed_and_unsupported_calls, teardown_fixture);
     g_test_add_func("/providers/switcheroo-bounds",
