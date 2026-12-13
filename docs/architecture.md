@@ -20,6 +20,8 @@ Follow the existing MacControl integration contract:
 
 Document complete introspection XML, property types and bounds before freezing signatures. Providers must have bounded execution time, independent availability/error state and monotonic observation timestamps. Platform inventory is cached, refreshed every five seconds, and marked stale after fifteen seconds. Current platform file reads are capped at 4096 bytes per file; refresh currently runs on the main context outside D-Bus method dispatch. Never substitute zero for unknown values. Avoid waking runtime-suspended GPUs through discovery. Unknown fields/capabilities are additive; incompatible changes require a new major interface.
 
+`GetPlatform` removes stale platform values from the reply and returns explicit stale state and monotonic age. The service API allows bounded freshness/refresh timing for tests and future providers; production uses the documented 15 s/5 s defaults.
+
 Stable error namespace proposal: `org.maccontrol.Maccontrold1.Error.*`, with Unsupported, InvalidArgument, NotAuthorized, ProviderUnavailable, Conflict, StaleData and Internal. The current read-only methods rely on standard D-Bus UnknownMethod and InvalidArgs errors; the custom error namespace is not implemented until typed mutations/provider failure contracts are introduced.
 
 The daemon connects asynchronously and keeps its main loop alive across bus loss. Reconnection uses capped exponential delays from one to thirty seconds. It drops service registration and ownership on connection close, then re-registers on a new connection. A live duplicate owner remains fatal instead of retrying in a loop.

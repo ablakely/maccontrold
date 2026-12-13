@@ -146,11 +146,22 @@ const gchar *mc_service_introspection_xml(void)
     return introspection_xml;
 }
 
-struct mc_service *mc_service_register(GDBusConnection *connection,
-    const struct mc_platform_roots *roots, GError **error)
+struct mc_service *mc_service_register_with_options(
+    GDBusConnection *connection, const struct mc_platform_roots *roots,
+    const struct mc_service_options *options, GError **error)
 {
     g_return_val_if_fail(G_IS_DBUS_CONNECTION(connection), NULL);
     g_return_val_if_fail(roots != NULL, NULL);
+    g_return_val_if_fail(options != NULL, NULL);
+    if (options->platform_snapshot_max_age_us <= 0 ||
+        options->platform_snapshot_max_age_us >
+            (gint64)24 * 60 * 60 * G_USEC_PER_SEC ||
+        options->platform_refresh_interval_ms < 100U ||
+        options->platform_refresh_interval_ms > 60U * 60U * 1000U) {
+        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
+                            "Platform snapshot age/refresh interval is out of bounds");
+        return NULL;
+    }
     struct mc_service *service = g_try_new0(struct mc_service, 1);
     if (!service) {
         g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_NO_SPACE,
@@ -159,7 +170,7 @@ struct mc_service *mc_service_register(GDBusConnection *connection,
     }
     service->connection = g_object_ref(connection);
     service->platform_snapshot = mc_observation_new(
-        15 * G_USEC_PER_SEC);
+        options->platform_snapshot_max_age_us);
     if (!service->platform_snapshot) {
         g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_NO_SPACE,
                             "Unable to allocate platform snapshot cache");
@@ -172,7 +183,8 @@ struct mc_service *mc_service_register(GDBusConnection *connection,
     service->roots.proc_root = service->proc_root;
     service->roots.os_release_path = service->os_release_path;
     refresh_platform_snapshot(service);
-    service->refresh_source = g_timeout_add_seconds(5, refresh_timer, service);
+    service->refresh_source = g_timeout_add(
+        options->platform_refresh_interval_ms, refresh_timer, service);
     service->introspection = g_dbus_node_info_new_for_xml(introspection_xml,
                                                            error);
     if (!service->introspection) goto fail;
@@ -184,6 +196,17 @@ struct mc_service *mc_service_register(GDBusConnection *connection,
 fail:
     mc_service_unregister(service);
     return NULL;
+}
+
+struct mc_service *mc_service_register(GDBusConnection *connection,
+    const struct mc_platform_roots *roots, GError **error)
+{
+    const struct mc_service_options defaults = {
+        .platform_snapshot_max_age_us = 15 * G_USEC_PER_SEC,
+        .platform_refresh_interval_ms = 5000U
+    };
+    return mc_service_register_with_options(connection, roots, &defaults,
+                                             error);
 }
 
 void mc_service_unregister(struct mc_service *service)

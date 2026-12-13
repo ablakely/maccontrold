@@ -10,7 +10,7 @@
 - [x] Implement version, capabilities and typed read-only platform inventory.
 - [x] Implement a typed immutable observation cache with monotonic timestamps, maximum age and stale/unavailable states; serve D-Bus platform data from a five-second refreshed cache.
 - [x] Test private D-Bus method signatures, malformed parameters, unsupported methods, duplicate object registration, provider absence and missing files.
-- [x] Test private bus name ownership conflict, bus absent at startup, bus loss/reconnect and API re-registration. D-Bus-boundary stale results and provider timeout remain open.
+- [x] Test private bus name ownership conflict, bus absent at startup, bus loss/reconnect, API re-registration and stale D-Bus results. Provider-specific timeout remains open until a provider exists.
 - [ ] Inventory DMI, CPU topology, memory, kernel/OS and safe hardware identifiers.
 - [ ] Build and test without root or running system service.
 
@@ -53,12 +53,12 @@
 
 ## Qualification status
 
-Initial read-only C/GLib/GIO service skeleton exists on `codex/read-only-service-foundation`. It registers the API object, serves bounded DMI/CPU/OS/kernel/memory fields from fixed read-only paths, and reports graphics/power providers unavailable without inventing telemetry. No root deployment, mutation, provider freshness, GPU enumeration, battery provider, or package is qualified. Synthetic private D-Bus tests are separate from physical hardware qualification; continue platform inventory and read-only provider discovery.
+Initial read-only C/GLib/GIO service skeleton exists on `codex/read-only-service-foundation`. It registers the API object, serves bounded DMI/CPU/OS/kernel/memory fields from fixed read-only paths, and reports graphics/power providers unavailable without inventing telemetry. Platform snapshot freshness and D-Bus reconnect behavior are synthetically qualified. No root deployment, mutation, GPU enumeration, battery provider, or package is qualified. Synthetic private D-Bus tests are separate from physical hardware qualification; continue platform inventory and read-only provider discovery.
 
 ## Checkpoint evidence (2026-12-13)
 
 - `ninja -C /tmp/maccontrold-build`: passed with `-Wall -Wextra -Wpedantic -Werror`.
-- `meson test -C /tmp/maccontrold-build --print-errorlogs`: passed; one Meson test executable runs eight GLib cases for API signatures, platform inventory, provider absence, malformed/unsupported calls, duplicate object registration, missing/oversized/invalid-UTF-8 metadata, and XML/runtime introspection parity.
+- `meson test -C /tmp/maccontrold-build --print-errorlogs`: passed; the Meson test executable covers API signatures, platform inventory/freshness, provider absence, malformed/unsupported calls, duplicate object registration, missing/oversized/invalid-UTF-8 metadata, and XML/runtime introspection parity.
 - ASan/UBSan build and test passed; GCC `-fanalyzer` build and test passed.
 - `sh tests/run-session-smoke.sh /tmp/maccontrold-build/maccontrold`: passed using a disposable D-Bus session. It verified name registration, duplicate-owner rejection, version/capability/platform replies, and SIGTERM cleanup.
 - `DESTDIR=/tmp/maccontrold-stage ninja -C /tmp/maccontrold-build install`: passed; staged only `/usr/bin/maccontrold` and the API XML under `/usr/share/dbus-1/interfaces`. No host installation or activation unit was created.
@@ -86,4 +86,11 @@ Initial read-only C/GLib/GIO service skeleton exists on `codex/read-only-service
 - A live name-owner conflict remains a fatal startup condition with exit status 1; ordinary SIGINT/SIGTERM exits cleanly.
 - `tests/run-bus-reconnect-smoke.sh` passed: daemon startup before bus availability, registration when a private bus appears, bus termination, continued daemon operation, bus restart at the same address, and API recovery.
 - Existing session smoke still covers duplicate ownership and read-only method replies. Rebuilt normal, ASan/UBSan, and analyzer configurations; the full Meson test suite and both smoke scripts pass.
-- Remaining: D-Bus-boundary stale-result/provider-timeout tests, system-bus/Polkit packaging, license decision, and typed hardware providers.
+- Remaining: provider-specific timeout tests once a bounded provider exists; system-bus/Polkit packaging; license decision; and typed hardware providers.
+
+## Stale D-Bus observation checkpoint
+
+- Added bounded service options for snapshot max age and refresh interval; production defaults remain 15 seconds and 5 seconds. Invalid age/interval settings are rejected.
+- Added a D-Bus integration test using a 1-microsecond snapshot lifetime. `GetPlatform` reports `snapshot-state=stale`, exposes monotonic age, and omits stale platform values rather than presenting them as current.
+- Normal, ASan/UBSan and GCC analyzer builds/tests pass; private D-Bus ownership, startup-loss, bus-restart, API recovery, and shutdown smokes also pass.
+- No graphics, battery, power, display, or policy providers exist yet, so provider-specific execution timeout behavior is not implemented or qualified.

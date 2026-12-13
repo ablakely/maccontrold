@@ -16,6 +16,10 @@ struct mc_platform_roots {
 };
 
 struct mc_service;
+struct mc_service_options {
+    gint64 platform_snapshot_max_age_us;
+    guint platform_refresh_interval_ms;
+};
 
 /* Provider observations use GLib monotonic microseconds, never wall-clock
  * time. The observation owns a reference to its immutable value. */
@@ -40,6 +44,9 @@ GVariant *mc_platform_properties(const struct mc_platform_roots *roots);
 
 struct mc_service *mc_service_register(GDBusConnection *connection,
     const struct mc_platform_roots *roots, GError **error);
+struct mc_service *mc_service_register_with_options(
+    GDBusConnection *connection, const struct mc_platform_roots *roots,
+    const struct mc_service_options *options, GError **error);
 void mc_service_unregister(struct mc_service *service);
 const gchar *mc_service_introspection_xml(void);
 

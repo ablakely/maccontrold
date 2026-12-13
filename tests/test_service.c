@@ -205,6 +205,47 @@ static void test_platform_and_capabilities(struct test_fixture *fixture,
     g_variant_unref(reply);
 }
 
+static void test_stale_platform_is_explicit_on_dbus(
+    struct test_fixture *fixture, gconstpointer data)
+{
+    (void)data;
+    mc_service_unregister(fixture->service);
+    fixture->service = NULL;
+    const struct mc_service_options invalid = {
+        .platform_snapshot_max_age_us = 0,
+        .platform_refresh_interval_ms = 100U
+    };
+    GError *error = NULL;
+    struct mc_service *service = mc_service_register_with_options(
+        fixture->connection, &fixture->roots, &invalid, &error);
+    g_assert_null(service);
+    g_assert_error(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT);
+    g_clear_error(&error);
+
+    const struct mc_service_options short_lifetime = {
+        .platform_snapshot_max_age_us = 1,
+        .platform_refresh_interval_ms = 60000U
+    };
+    fixture->service = mc_service_register_with_options(fixture->connection,
+        &fixture->roots, &short_lifetime, &error);
+    g_assert_no_error(error);
+    g_assert_nonnull(fixture->service);
+    GVariant *reply = call_method(fixture, "GetPlatform", g_variant_new("()"),
+                                  &error);
+    g_assert_no_error(error);
+    g_assert_nonnull(reply);
+    GVariant *properties = g_variant_get_child_value(reply, 0);
+    const gchar *state = NULL;
+    g_assert_true(g_variant_lookup(properties, "snapshot-state", "&s", &state));
+    g_assert_cmpstr(state, ==, "stale");
+    guint64 age = 0U;
+    g_assert_true(g_variant_lookup(properties, "snapshot-age-usec", "t", &age));
+    g_assert_cmpuint(age, >, 1U);
+    g_assert_null(g_variant_lookup_value(properties, "product-name", NULL));
+    g_variant_unref(properties);
+    g_variant_unref(reply);
+}
+
 static void test_unavailable_providers_are_explicit(
     struct test_fixture *fixture, gconstpointer data)
 {
@@ -395,6 +436,8 @@ int main(int argc, char **argv)
         setup_fixture, test_version_signature, teardown_fixture);
     g_test_add("/dbus/platform-capabilities", struct test_fixture, NULL,
         setup_fixture, test_platform_and_capabilities, teardown_fixture);
+    g_test_add("/dbus/stale-platform-explicit", struct test_fixture, NULL,
+        setup_fixture, test_stale_platform_is_explicit_on_dbus, teardown_fixture);
     g_test_add("/dbus/unavailable-providers", struct test_fixture, NULL,
         setup_fixture, test_unavailable_providers_are_explicit,
         teardown_fixture);
