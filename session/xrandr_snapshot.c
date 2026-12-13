@@ -53,13 +53,50 @@ static const gchar *find_output_name(const McXrandrSnapshot *snapshot,
     return NULL;
 }
 
+static guint rotation_degrees(Rotation rotation)
+{
+    if (rotation & ~(RR_Rotate_0 | RR_Rotate_90 | RR_Rotate_180 |
+                     RR_Rotate_270 | RR_Reflect_X | RR_Reflect_Y))
+        return G_MAXUINT;
+    switch (rotation & (RR_Rotate_0 | RR_Rotate_90 |
+                        RR_Rotate_180 | RR_Rotate_270)) {
+    case RR_Rotate_90: return 90U;
+    case RR_Rotate_180: return 180U;
+    case RR_Rotate_270: return 270U;
+    default: return G_MAXUINT;
+    }
+}
+
+static gchar *find_mode_name(const McXrandrSnapshot *snapshot,
+                             XRRScreenResources *resources, RRMode id,
+                             GError **error)
+{
+    for (int i = 0; i < resources->nmode; i++) {
+        if (resources->modes[i].id == id) {
+            if (resources->modes[i].nameLength <= 0 ||
+                resources->modes[i].nameLength >
+                    (int)MC_TOPOLOGY_NAME_MAX_BYTES)
+                return NULL;
+            gchar *raw = g_strndup(resources->modes[i].name,
+                                   (gsize)resources->modes[i].nameLength);
+            gchar *name = raw ? save_string((McXrandrSnapshot *)snapshot,
+                                             raw, error) : NULL;
+            g_free(raw);
+            return name;
+        }
+    }
+    return NULL;
+}
+
 static gboolean append_monitor(McXrandrSnapshot *snapshot, const gchar *name,
                                gint x, gint y, guint width, guint height,
                                const RROutput *output_ids, gint output_count,
+                               Rotation rotation,
                                GError **error)
 {
     if (snapshot->monitor_count >= (gint)MC_TOPOLOGY_MAX_MONITORS ||
-        output_count < 0 || output_count > (gint)MC_TOPOLOGY_MAX_OUTPUTS)
+        output_count < 0 || output_count > (gint)MC_TOPOLOGY_MAX_OUTPUTS ||
+        (output_count && !output_ids))
         return snapshot_error(error, "RandR monitor count exceeds API bounds");
     gint index = snapshot->monitor_count;
     gchar *stored_name = save_string(snapshot, name, error);
@@ -82,6 +119,8 @@ static gboolean append_monitor(McXrandrSnapshot *snapshot, const gchar *name,
     snapshot->monitor_output_names[index] = names;
     snapshot->monitors[index] = (McTopologyMonitor){
         stored_name, x, y, width, height, output_count > 0,
+        rotation_degrees(rotation), (rotation & RR_Reflect_X) != 0,
+        (rotation & RR_Reflect_Y) != 0,
         (guint)output_count, (const gchar *const *)names
     };
     snapshot->monitor_count++;
@@ -116,8 +155,24 @@ static gboolean collect_outputs(McXrandrSnapshot *snapshot, Display *display,
         McTopologyOutput *output = &snapshot->outputs[snapshot->output_count++];
         snapshot->output_ids[snapshot->output_count - 1] = resources->outputs[i];
         output->name = name;
-        output->provider_name = NULL;
         output->mode_count = (guint)info->nmode;
+        output->active = info->connection == RR_Connected && info->crtc != None;
+        output->current_mode = NULL;
+        output->provider_name = NULL;
+        if (output->active) {
+            XRRCrtcInfo *crtc = XRRGetCrtcInfo(display, resources, info->crtc);
+            if (!crtc) {
+                XRRFreeOutputInfo(info);
+                return snapshot_error(error, "RandR active CRTC query failed");
+            }
+            output->current_mode = find_mode_name(snapshot, resources,
+                                                   crtc->mode, error);
+            XRRFreeCrtcInfo(crtc);
+            if (!output->current_mode) {
+                XRRFreeOutputInfo(info);
+                return snapshot_error(error, "RandR active output mode is invalid");
+            }
+        }
         for (int j = 0; j < info->nmode; j++) {
             XRRModeInfo *mode_info = NULL;
             for (int k = 0; k < resources->nmode; k++) {
@@ -129,6 +184,11 @@ static gboolean collect_outputs(McXrandrSnapshot *snapshot, Display *display,
             if (!mode_info) {
                 XRRFreeOutputInfo(info);
                 return snapshot_error(error, "RandR mode reference is invalid");
+            }
+            if (mode_info->nameLength <= 0 ||
+                mode_info->nameLength > (int)MC_TOPOLOGY_NAME_MAX_BYTES) {
+                XRRFreeOutputInfo(info);
+                return snapshot_error(error, "RandR mode name exceeds API bounds");
             }
             gchar *raw_mode_name = g_strndup(mode_info->name,
                                                (gsize)mode_info->nameLength);
@@ -150,8 +210,38 @@ static gboolean collect_outputs(McXrandrSnapshot *snapshot, Display *display,
     return TRUE;
 }
 
+static gboolean monitor_rotation(Display *display,
+                                 XRRScreenResources *resources,
+                                 const RROutput *outputs, gint output_count,
+                                 Rotation *rotation, GError **error)
+{
+    *rotation = RR_Rotate_0;
+    gboolean have_rotation = FALSE;
+    for (gint i = 0; i < output_count; i++) {
+        XRROutputInfo *output = XRRGetOutputInfo(display, resources, outputs[i]);
+        if (!output) return snapshot_error(error, "RandR output query failed");
+        if (output->crtc != None) {
+            XRRCrtcInfo *crtc = XRRGetCrtcInfo(display, resources, output->crtc);
+            XRRFreeOutputInfo(output);
+            if (!crtc) return snapshot_error(error, "RandR CRTC query failed");
+            if (have_rotation && crtc->rotation != *rotation) {
+                XRRFreeCrtcInfo(crtc);
+                return snapshot_error(error,
+                    "RandR monitor outputs have inconsistent transforms");
+            }
+            *rotation = crtc->rotation;
+            have_rotation = TRUE;
+            XRRFreeCrtcInfo(crtc);
+        } else {
+            XRRFreeOutputInfo(output);
+        }
+    }
+    return TRUE;
+}
+
 static gboolean collect_randr15_monitors(McXrandrSnapshot *snapshot,
                                          Display *display, Window root,
+                                         XRRScreenResources *resources,
                                          GError **error)
 {
     int count = 0;
@@ -164,6 +254,12 @@ static gboolean collect_randr15_monitors(McXrandrSnapshot *snapshot,
     }
     gboolean ok = TRUE;
     for (int i = 0; i < count && ok; i++) {
+        if (monitors[i].noutput < 0 ||
+            monitors[i].noutput > (int)MC_TOPOLOGY_MAX_OUTPUTS) {
+            ok = snapshot_error(error,
+                                "RandR monitor output count exceeds API bounds");
+            break;
+        }
         char *atom_name = XGetAtomName(display, monitors[i].name);
         if (!atom_name) {
             ok = snapshot_error(error, "RandR monitor name is unavailable");
@@ -177,9 +273,12 @@ static gboolean collect_randr15_monitors(McXrandrSnapshot *snapshot,
             ok = FALSE;
             break;
         }
-        ok = append_monitor(snapshot, name, monitors[i].x, monitors[i].y,
+        Rotation rotation = RR_Rotate_0;
+        ok = monitor_rotation(display, resources, monitors[i].outputs,
+                              monitors[i].noutput, &rotation, error);
+        if (ok) ok = append_monitor(snapshot, name, monitors[i].x, monitors[i].y,
             monitors[i].width, monitors[i].height, monitors[i].outputs,
-            monitors[i].noutput, error);
+            monitors[i].noutput, rotation, error);
         g_free(name);
     }
     if (monitors) XRRFreeMonitors(monitors);
@@ -199,7 +298,7 @@ static gboolean collect_crtc_fallback(McXrandrSnapshot *snapshot,
             gchar *name = g_strdup_printf("crtc-%lu", resources->crtcs[i]);
             gboolean ok = name && append_monitor(snapshot, name, crtc->x,
                 crtc->y, crtc->width, crtc->height, crtc->outputs,
-                crtc->noutput, error);
+                crtc->noutput, crtc->rotation, error);
             g_free(name);
             XRRFreeCrtcInfo(crtc);
             if (!ok) return FALSE;
@@ -252,7 +351,7 @@ McXrandrSnapshot *mc_xrandr_snapshot_new(Display *display, GError **error)
     }
     gboolean ok;
     if (major > 1 || (major == 1 && minor >= 5))
-        ok = collect_randr15_monitors(snapshot, display, root, error);
+        ok = collect_randr15_monitors(snapshot, display, root, resources, error);
     else
         ok = collect_crtc_fallback(snapshot, display, root, resources, error);
     XRRFreeScreenResources(resources);

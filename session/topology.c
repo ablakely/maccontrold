@@ -52,6 +52,8 @@ gboolean mc_topology_validate(const McTopologyInput *input, GError **error)
     for (gsize i = 0; i < input->monitor_count; i++) {
         const McTopologyMonitor *m = &input->monitors[i];
         if (!valid_name(m->name) || m->width > G_MAXINT || m->height > G_MAXINT ||
+            (m->rotation_degrees != 0U && m->rotation_degrees != 90U &&
+             m->rotation_degrees != 180U && m->rotation_degrees != 270U) ||
             m->output_count > MC_TOPOLOGY_MAX_OUTPUTS ||
             (m->output_count && !m->output_names) ||
             (m->active && (!m->width || !m->height || !m->output_count)))
@@ -77,6 +79,7 @@ gboolean mc_topology_validate(const McTopologyInput *input, GError **error)
     for (gsize i = 0; i < input->output_count; i++) {
         const McTopologyOutput *o = &input->outputs[i];
         if (!valid_name(o->name) || o->mode_count > MC_TOPOLOGY_MAX_MODES ||
+            (o->active && !valid_name(o->current_mode)) ||
             (o->provider_name && !valid_name(o->provider_name)))
             return fail(error, "Output has invalid identity or mode count");
         output_names[i] = o->name;
@@ -122,6 +125,16 @@ gboolean mc_topology_validate(const McTopologyInput *input, GError **error)
         gdouble rate = mc_topology_mode_rate_hz(m);
         if (!isfinite(rate) || rate < 1.0 || rate > 1000.0)
             return fail(error, "Mode refresh rate is outside supported bounds");
+    }
+    for (gsize i = 0; i < input->output_count; i++) {
+        const McTopologyOutput *o = &input->outputs[i];
+        if (!o->active) continue;
+        gboolean found = FALSE;
+        for (gsize j = 0; j < input->mode_count; j++)
+            if (g_strcmp0(o->current_mode, input->modes[j].name) == 0)
+                found = TRUE;
+        if (!found)
+            return fail(error, "Active output references an unknown current mode");
     }
     return TRUE;
 }

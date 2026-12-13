@@ -16,6 +16,9 @@ typedef struct {
     guint width;
     guint height;
     gboolean active;
+    guint rotation_degrees;
+    gboolean reflected_x;
+    gboolean reflected_y;
     guint output_count;
     const gchar *const *output_names;
 } McTopologyMonitor;
@@ -23,6 +26,8 @@ typedef struct {
 typedef struct {
     const gchar *name;
     guint mode_count;
+    gboolean active;
+    const gchar *current_mode;
     const gchar *provider_name;
 } McTopologyOutput;
 

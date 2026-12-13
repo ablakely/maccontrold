@@ -225,5 +225,6 @@ Read-only C/GLib/GIO service foundation exists on `codex/read-only-service-found
 - No host display was queried or modified. No live session provider or XRandR integration is implemented.
 - The synthetic parser now validates provider mappings, output membership and multi-output monitor/clone groupings, as well as malformed and dangling references. Xvfb/live provider qualification remains outstanding.
 - Added an optional libXrandr snapshot helper with RandR 1.5 monitor objects and a pre-1.5 active-CRTC fallback. It compiles in this environment, validates bounded topology records, and has no system-daemon link or mutation path. This synchronous helper is not yet qualified for deployment.
+- The snapshot and synthetic topology now report/validate active output state, current mode, rotation and reflection; dangling current-mode references and unsupported transforms are rejected. Provider/GPU mapping is not reported.
 - `Xvfb` is not installed on this build host, so protocol behavior, topology-change events, and server-loss handling remain untested. No host X display was opened.
 - Next: add synthetic XRandR API test doubles or an Xvfb-backed fixture, then complete bounded asynchronous collection and change-event coalescing before any host display comparison.
