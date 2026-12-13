@@ -91,6 +91,13 @@ Read-only C/GLib/GIO service foundation exists on `codex/read-only-service-found
 - One initial manual private-session run read CrackBook DMI/CPU-present/OS/kernel/memory identity. Later host-backed smoke runs also performed read-only DRM runtime-status discovery and read PCI identity only for active/unsupported cards. They did not open `/dev/dri`, request GPU telemetry, access fans/SMC, or write hardware controls.
 - Remaining at that checkpoint: license confirmation before importing third-party code; typed provider modules; system-bus disconnect/reconnect; stable custom error namespace; polkit only when typed mutations are introduced; no graphics, battery, display or power mutations are implemented.
 
+## Packaging staging review (2026-12-13)
+
+- `DESTDIR=/tmp/maccontrold-stage meson install -C /tmp/maccontrold-build` staged only the daemon, D-Bus API XML/policy/activation files, systemd unit, and sysusers file under `/usr`; the build-tree macctl and optional XRandR helper were not installed.
+- `xmllint --noout` passed for the staged API XML and D-Bus policy. `systemd-analyze verify` passed against the isolated staging root after temporary dbus.service/dbus.socket dependency stubs were supplied and removed.
+- No package was installed on the host; the unit was not enabled or started.
+- Added `docs/packaging.md` with install paths, privilege/activation rules, staging procedure, and release blockers. License selection remains an owner decision; Arch metadata and isolated upgrade/removal tests remain unfinished.
+
 ## Follow-up provider checkpoint (2026-12-13)
 
 - Added an immutable-value observation cache contract with monotonic timestamps, a bounded freshness age, explicit unavailable/fresh/stale states, and rejection of out-of-order provider completions.

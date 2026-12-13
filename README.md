@@ -33,6 +33,8 @@ The test suite starts a private `GTestDBus` and uses a synthetic sysfs/proc root
 
 Meson also stages a non-root `maccontrold` system user, a read-only system-bus policy, D-Bus activation metadata and a hardened systemd unit. These are packaging artifacts only: they are not enabled or installed on the development host. The current interface has no mutation methods; a future mutation API must add separately reviewed authorization rules before installation.
 
+See [`docs/packaging.md`](docs/packaging.md) for the staged file contract and release blockers. The optional session-display topology validator and libXrandr snapshot helper are build-only; they are not linked into or installed with the privileged service.
+
 The interface XML is in `data/org.maccontrol.Maccontrold1.xml`. No mutation methods are registered. This is a compatibility starting point, not a release-stable contract until provider types and error behavior receive further review.
 
 See [ROADMAP.md](ROADMAP.md), [architecture](docs/architecture.md), [integration contract](docs/maccontrol-integration.md) and [AGENTS.md](AGENTS.md).
