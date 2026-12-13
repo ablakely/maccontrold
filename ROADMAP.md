@@ -98,6 +98,12 @@ Read-only C/GLib/GIO service foundation exists on `codex/read-only-service-found
 - No package was installed on the host; the unit was not enabled or started.
 - Added `docs/packaging.md` with install paths, privilege/activation rules, staging procedure, and release blockers. License selection remains an owner decision; Arch metadata and isolated upgrade/removal tests remain unfinished.
 
+## System payload staging recheck (2026-12-13)
+
+- Re-ran `DESTDIR=/tmp/maccontrold-stage-final meson install -C /tmp/maccontrold-build`. The staged payload contains only `/usr/bin/maccontrold`, the system D-Bus XML/activation/policy files, the systemd unit and sysusers entry. Build-tree `macctl`, `maccontrold-session`, and the XRandR probe are excluded.
+- `xmllint --noout` passes on the staged interface and D-Bus policy. `systemd-analyze --root=/tmp/maccontrold-stage-final verify /usr/lib/systemd/system/maccontrold.service` passes when temporary `dbus.service`/`dbus.socket` dependency stubs are present in the stage; the stubs were removed after verification.
+- No package was installed on the host; no unit was enabled or started. License decision, package metadata, upgrade/removal qualification and service activation remain open.
+
 ## Follow-up provider checkpoint (2026-12-13)
 
 - Added an immutable-value observation cache contract with monotonic timestamps, a bounded freshness age, explicit unavailable/fresh/stale states, and rejection of out-of-order provider completions.
