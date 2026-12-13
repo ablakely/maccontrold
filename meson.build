@@ -8,7 +8,8 @@ inc = include_directories('include')
 
 service_lib = static_library('maccontrold-service',
   ['src/service.c', 'src/platform.c', 'src/observation.c', 'src/graphics.c',
-   'src/switcheroo.c', 'src/upower.c', 'src/display.c'],
+   'src/switcheroo.c', 'src/upower.c', 'src/display.c',
+   'src/power_profiles.c'],
   include_directories: inc,
   dependencies: [glib_dep, gio_dep])
 
@@ -22,7 +23,7 @@ test_service = executable('test-maccontrold-service',
   c_args: ['-DMC_SOURCE_DIR="' + meson.project_source_root() + '"'])
 test_environment = []
 if get_option('b_sanitize') != 'none'
-  test_environment += ['MC_SKIP_SWITCHEROO_DBUS=1']
+  test_environment += ['MC_SKIP_PROVIDER_DBUS=1']
 endif
 test('service API and read-only platform snapshot', test_service,
   timeout: 30, env: test_environment)

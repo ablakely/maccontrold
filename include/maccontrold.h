@@ -47,6 +47,7 @@ GVariant *mc_upower_status(GVariant *upower_properties,
                            GVariant *device_properties, GError **error);
 GVariant *mc_display_status(const struct mc_platform_roots *roots,
                             GVariant **capabilities);
+GVariant *mc_power_profiles_status(GVariant *properties, GError **error);
 
 struct mc_service *mc_service_register(GDBusConnection *connection,
     const struct mc_platform_roots *roots, GError **error);

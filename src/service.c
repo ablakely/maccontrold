@@ -27,6 +27,9 @@ struct mc_service {
     gboolean upower_pending;
     GVariant *display_snapshot;
     gint64 display_observed_monotonic_us;
+    GVariant *power_profile_snapshot;
+    gint64 power_profile_observed_monotonic_us;
+    gboolean power_profile_pending;
     gboolean closing;
     gint64 snapshot_max_age_us;
 };
@@ -45,6 +48,7 @@ static void service_unref(struct mc_service *service)
     g_free(service->switcheroo_snapshot_data);
     g_clear_pointer(&service->upower_snapshot, g_variant_unref);
     g_clear_pointer(&service->display_snapshot, g_variant_unref);
+    g_clear_pointer(&service->power_profile_snapshot, g_variant_unref);
     g_strfreev(service->capabilities);
     g_clear_pointer(&service->introspection, g_dbus_node_info_unref);
     g_clear_object(&service->provider_cancellable);
@@ -57,6 +61,7 @@ static void service_unref(struct mc_service *service)
 
 static void query_switcheroo(struct mc_service *service);
 static void query_upower(struct mc_service *service);
+static void query_power_profiles(struct mc_service *service);
 
 static const gchar introspection_xml[] =
     "<node>"
@@ -78,6 +83,9 @@ static const gchar introspection_xml[] =
     "   <arg name='status' type='a{sv}' direction='out'/>"
     "  </method>"
     "  <method name='GetDisplayStatus'>"
+    "   <arg name='status' type='a{sv}' direction='out'/>"
+    "  </method>"
+    "  <method name='GetPowerProfileStatus'>"
     "   <arg name='status' type='a{sv}' direction='out'/>"
     "  </method>"
     " </interface>"
@@ -187,10 +195,16 @@ static void refresh_platform_snapshot(struct mc_service *service)
         now >= service->upower_observed_monotonic_us &&
         now - service->upower_observed_monotonic_us <=
             service->snapshot_max_age_us;
+    gboolean profile_fresh = service->power_profile_snapshot &&
+        service->power_profile_observed_monotonic_us > 0 &&
+        now >= service->power_profile_observed_monotonic_us &&
+        now - service->power_profile_observed_monotonic_us <=
+            service->snapshot_max_age_us;
     gsize capability_count = g_variant_n_children(capability_variant);
     gsize graphics_capability_count = (drm_present ? 1U : 0U) +
                                       (switcheroo_present ? 1U : 0U);
-    gsize extra_capability_count = upower_fresh ? 1U : 0U;
+    gsize extra_capability_count = (upower_fresh ? 1U : 0U) +
+                                   (profile_fresh ? 1U : 0U);
     gsize display_capability_count =
         g_variant_n_children(display_capability_variant);
     gchar **capabilities = g_try_new0(gchar *, capability_count +
@@ -227,6 +241,14 @@ static void refresh_platform_snapshot(struct mc_service *service)
         if (capabilities && upower_fresh)
             capabilities[next_capability++] = g_strdup("power.upower-status");
         if (capabilities && upower_fresh &&
+            !capabilities[next_capability - 1U]) {
+            g_strfreev(capabilities);
+            capabilities = NULL;
+        }
+        if (capabilities && profile_fresh)
+            capabilities[next_capability++] = g_strdup(
+                "power.profile-readback");
+        if (capabilities && profile_fresh &&
             !capabilities[next_capability - 1U]) {
             g_strfreev(capabilities);
             capabilities = NULL;
@@ -274,6 +296,7 @@ static gboolean refresh_timer(gpointer user_data)
     refresh_platform_snapshot(service);
     query_switcheroo(service);
     query_upower(service);
+    query_power_profiles(service);
     return G_SOURCE_CONTINUE;
 }
 
@@ -488,6 +511,126 @@ static void query_upower(struct mc_service *service)
         upower_name_owner_done, request);
 }
 
+struct power_profile_request {
+    struct mc_service *service;
+    guint candidate;
+};
+
+static const gchar *power_profile_bus_name(guint candidate)
+{
+    return candidate == 0U ? "org.freedesktop.UPower.PowerProfiles"
+                           : "net.hadess.PowerProfiles";
+}
+
+static const gchar *power_profile_object_path(guint candidate)
+{
+    return candidate == 0U ? "/org/freedesktop/UPower/PowerProfiles"
+                           : "/net/hadess/PowerProfiles";
+}
+
+static const gchar *power_profile_interface(guint candidate)
+{
+    return candidate == 0U ? "org.freedesktop.UPower.PowerProfiles"
+                           : "net.hadess.PowerProfiles";
+}
+
+static void power_profile_request_finish(struct power_profile_request *request,
+                                         GVariant *properties,
+                                         GError *error)
+{
+    struct mc_service *service = request->service;
+    if (!service->closing && !error && properties) {
+        GVariant *status = mc_power_profiles_status(properties, &error);
+        if (status) {
+            status = g_variant_ref_sink(status);
+            g_clear_pointer(&service->power_profile_snapshot, g_variant_unref);
+            service->power_profile_snapshot = status;
+            service->power_profile_observed_monotonic_us =
+                g_get_monotonic_time();
+            refresh_platform_snapshot(service);
+        }
+    }
+    if (error) {
+        g_debug("power profile provider unavailable: %s", error->message);
+        g_error_free(error);
+    }
+    service->power_profile_pending = FALSE;
+    service_unref(service);
+    g_free(request);
+}
+
+static void power_profile_properties_done(GObject *source,
+                                          GAsyncResult *result,
+                                          gpointer user_data)
+{
+    struct power_profile_request *request = user_data;
+    GError *error = NULL;
+    GVariant *reply = g_dbus_connection_call_finish(G_DBUS_CONNECTION(source),
+                                                    result, &error);
+    GVariant *properties = reply ? g_variant_get_child_value(reply, 0U) : NULL;
+    power_profile_request_finish(request, properties, error);
+    g_clear_pointer(&properties, g_variant_unref);
+    g_clear_pointer(&reply, g_variant_unref);
+}
+
+static void power_profile_query_owner(struct power_profile_request *request);
+
+static void power_profile_owner_done(GObject *source, GAsyncResult *result,
+                                     gpointer user_data)
+{
+    struct power_profile_request *request = user_data;
+    struct mc_service *service = request->service;
+    GError *error = NULL;
+    GVariant *reply = g_dbus_connection_call_finish(G_DBUS_CONNECTION(source),
+                                                    result, &error);
+    gboolean has_owner = FALSE;
+    if (reply) g_variant_get(reply, "(b)", &has_owner);
+    g_clear_pointer(&reply, g_variant_unref);
+    if (!service->closing && !error && has_owner) {
+        g_dbus_connection_call(service->connection,
+            power_profile_bus_name(request->candidate),
+            power_profile_object_path(request->candidate),
+            "org.freedesktop.DBus.Properties", "GetAll",
+            g_variant_new("(s)", power_profile_interface(request->candidate)),
+            G_VARIANT_TYPE("(a{sv})"), G_DBUS_CALL_FLAGS_NO_AUTO_START, 750,
+            service->provider_cancellable, power_profile_properties_done,
+            request);
+        return;
+    }
+    if (!service->closing && !error && request->candidate == 0U) {
+        request->candidate = 1U;
+        power_profile_query_owner(request);
+        return;
+    }
+    if (error) {
+        g_debug("power profile owner lookup unavailable: %s", error->message);
+        g_error_free(error);
+    }
+    power_profile_request_finish(request, NULL, NULL);
+}
+
+static void power_profile_query_owner(struct power_profile_request *request)
+{
+    struct mc_service *service = request->service;
+    g_dbus_connection_call(service->connection, "org.freedesktop.DBus",
+        "/org/freedesktop/DBus", "org.freedesktop.DBus", "NameHasOwner",
+        g_variant_new("(s)", power_profile_bus_name(request->candidate)),
+        G_VARIANT_TYPE("(b)"), G_DBUS_CALL_FLAGS_NONE, 250,
+        service->provider_cancellable, power_profile_owner_done, request);
+}
+
+static void query_power_profiles(struct mc_service *service)
+{
+    if (service->closing || service->power_profile_pending ||
+        g_dbus_connection_is_closed(service->connection)) return;
+    struct power_profile_request *request =
+        g_try_new0(struct power_profile_request, 1);
+    if (!request) return;
+    request->service = service_ref(service);
+    service->power_profile_pending = TRUE;
+    power_profile_query_owner(request);
+}
+
 static void method_call(GDBusConnection *connection, const gchar *sender,
                         const gchar *object_path, const gchar *interface_name,
                         const gchar *method_name, GVariant *parameters,
@@ -600,6 +743,40 @@ static void method_call(GDBusConnection *connection, const gchar *sender,
                                   g_variant_new_uint64((guint64)age));
         g_dbus_method_invocation_return_value(invocation,
             g_variant_new("(@a{sv})", g_variant_builder_end(&status)));
+    } else if (g_strcmp0(method_name, "GetPowerProfileStatus") == 0) {
+        gint64 now = g_get_monotonic_time();
+        gint64 age = service->power_profile_observed_monotonic_us > 0 &&
+            now >= service->power_profile_observed_monotonic_us
+            ? now - service->power_profile_observed_monotonic_us : -1;
+        gboolean fresh = service->power_profile_snapshot && age >= 0 &&
+            age <= service->snapshot_max_age_us;
+        GVariantBuilder status;
+        g_variant_builder_init(&status, G_VARIANT_TYPE("a{sv}"));
+        if (service->power_profile_snapshot) {
+            GVariantIter iter;
+            const gchar *key = NULL;
+            GVariant *value = NULL;
+            g_variant_iter_init(&iter, service->power_profile_snapshot);
+            while (g_variant_iter_next(&iter, "{&sv}", &key, &value)) {
+                if (g_strcmp0(key, "provider-state") == 0) {
+                    g_variant_unref(value);
+                    value = g_variant_new_string(fresh ? "fresh" : "stale");
+                    g_variant_ref_sink(value);
+                }
+                g_variant_builder_add(&status, "{sv}", key, value);
+                g_variant_unref(value);
+            }
+        } else {
+            g_variant_builder_add(&status, "{sv}", "provider-available",
+                                  g_variant_new_boolean(FALSE));
+            g_variant_builder_add(&status, "{sv}", "provider-state",
+                                  g_variant_new_string("unavailable"));
+        }
+        if (age >= 0)
+            g_variant_builder_add(&status, "{sv}", "snapshot-age-usec",
+                                  g_variant_new_uint64((guint64)age));
+        g_dbus_method_invocation_return_value(invocation,
+            g_variant_new("(@a{sv})", g_variant_builder_end(&status)));
     } else {
         g_dbus_method_invocation_return_error(invocation, G_DBUS_ERROR,
             G_DBUS_ERROR_UNKNOWN_METHOD, "Unsupported method: %s", method_name);
@@ -666,6 +843,7 @@ struct mc_service *mc_service_register_with_options(
     if (!service->registration_id) goto fail;
     query_switcheroo(service);
     query_upower(service);
+    query_power_profiles(service);
     return service;
 fail:
     mc_service_unregister(service);
@@ -697,7 +875,8 @@ void mc_service_unregister(struct mc_service *service)
                                              service->registration_id);
     service->registration_id = 0U;
     g_cancellable_cancel(service->provider_cancellable);
-    while (service->switcheroo_pending || service->upower_pending)
+    while (service->switcheroo_pending || service->upower_pending ||
+           service->power_profile_pending)
         g_main_context_iteration(g_main_context_default(), TRUE);
     service_unref(service);
 }

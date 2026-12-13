@@ -394,6 +394,63 @@ static void test_upower_parsing(void)
     g_clear_error(&error);
 }
 
+static GVariant *power_profile_properties(const gchar *active)
+{
+    GVariantBuilder profiles;
+    g_variant_builder_init(&profiles, G_VARIANT_TYPE("aa{sv}"));
+    const gchar *names[] = {"power-saver", "balanced"};
+    for (guint i = 0; i < G_N_ELEMENTS(names); i++) {
+        GVariantBuilder profile;
+        g_variant_builder_init(&profile, G_VARIANT_TYPE("a{sv}"));
+        g_variant_builder_add(&profile, "{sv}", "Profile",
+                              g_variant_new_string(names[i]));
+        g_variant_builder_add(&profile, "{sv}", "Driver",
+                              g_variant_new_string("synthetic"));
+        g_variant_builder_add(&profiles, "@a{sv}",
+                              g_variant_builder_end(&profile));
+    }
+    GVariantBuilder properties;
+    g_variant_builder_init(&properties, G_VARIANT_TYPE("a{sv}"));
+    g_variant_builder_add(&properties, "{sv}", "ActiveProfile",
+                          g_variant_new_string(active));
+    g_variant_builder_add(&properties, "{sv}", "Profiles",
+                          g_variant_builder_end(&profiles));
+    g_variant_builder_add(&properties, "{sv}", "PerformanceDegraded",
+                          g_variant_new_string(""));
+    return g_variant_ref_sink(g_variant_builder_end(&properties));
+}
+
+static void test_power_profile_parsing(void)
+{
+    GVariant *raw = power_profile_properties("balanced");
+    GError *error = NULL;
+    GVariant *status = mc_power_profiles_status(raw, &error);
+    g_assert_no_error(error);
+    g_assert_nonnull(status);
+    const gchar *active = NULL;
+    g_assert_true(g_variant_lookup(status, "active-profile", "&s", &active));
+    g_assert_cmpstr(active, ==, "balanced");
+    GVariant *profiles = g_variant_lookup_value(status, "available-profiles",
+                                                 G_VARIANT_TYPE_STRING_ARRAY);
+    g_assert_nonnull(profiles);
+    g_assert_cmpuint(g_variant_n_children(profiles), ==, 2U);
+    g_variant_unref(profiles);
+    g_variant_unref(status);
+    g_variant_unref(raw);
+
+    raw = power_profile_properties("performance");
+    status = mc_power_profiles_status(raw, &error);
+    g_assert_null(status);
+    g_assert_error(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA);
+    g_clear_error(&error);
+    g_variant_unref(raw);
+
+    status = mc_power_profiles_status(NULL, &error);
+    g_assert_null(status);
+    g_assert_error(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT);
+    g_clear_error(&error);
+}
+
 static void test_graphics_runtime_safety(struct test_fixture *fixture,
                                          gconstpointer data)
 {
@@ -770,7 +827,7 @@ static void test_switcheroo_dbus_provider(struct test_fixture *fixture,
                                           gconstpointer data)
 {
     (void)data;
-    if (g_getenv("MC_SKIP_SWITCHEROO_DBUS")) {
+    if (g_getenv("MC_SKIP_PROVIDER_DBUS")) {
         g_test_skip("Private GDBus Properties.GetAll triggers a 140-byte GLib/GIO worker-thread LeakSanitizer report in this host runtime; the provider parser remains sanitizer-tested");
         return;
     }
@@ -1018,7 +1075,7 @@ static void test_upower_dbus_provider(struct test_fixture *fixture,
                                       gconstpointer data)
 {
     (void)data;
-    if (g_getenv("MC_SKIP_SWITCHEROO_DBUS")) {
+    if (g_getenv("MC_SKIP_PROVIDER_DBUS")) {
         g_test_skip("Private GDBus Properties.GetAll has a host GLib/GIO LeakSanitizer worker allocation; parser and normal provider tests remain enabled");
         return;
     }
@@ -1138,6 +1195,187 @@ static void test_upower_dbus_provider(struct test_fixture *fixture,
     g_assert_true(g_dbus_connection_flush_sync(fixture->connection, NULL,
                                                &error));
     g_assert_no_error(error);
+}
+
+struct power_profile_mock {
+    const gchar *bus_name;
+    const gchar *path;
+    const gchar *interface_name;
+};
+
+static GVariant *power_profile_mock_property(GDBusConnection *connection,
+    const gchar *sender, const gchar *object_path, const gchar *interface_name,
+    const gchar *property_name, GError **error, gpointer user_data)
+{
+    (void)connection; (void)sender; (void)object_path; (void)interface_name;
+    (void)error;
+    if (g_strcmp0(property_name, "ActiveProfile") == 0)
+        return g_variant_ref_sink(g_variant_new_string("balanced"));
+    if (g_strcmp0(property_name, "PerformanceDegraded") == 0)
+        return g_variant_ref_sink(g_variant_new_string(""));
+    if (g_strcmp0(property_name, "Profiles") == 0) {
+        GVariant *properties = power_profile_properties("balanced");
+        GVariant *profiles = g_variant_lookup_value(properties, "Profiles",
+                                                     G_VARIANT_TYPE("aa{sv}"));
+        g_variant_unref(properties);
+        return profiles;
+    }
+    (void)user_data;
+    return NULL;
+}
+
+static void start_power_profile_mock(GDBusConnection *connection,
+    struct power_profile_mock *mock, guint *registration,
+    GDBusNodeInfo **node_info)
+{
+    GError *error = NULL;
+    GVariant *reply = g_dbus_connection_call_sync(connection,
+        "org.freedesktop.DBus", "/org/freedesktop/DBus",
+        "org.freedesktop.DBus", "RequestName",
+        g_variant_new("(su)", mock->bus_name, 0U),
+        G_VARIANT_TYPE("(u)"), G_DBUS_CALL_FLAGS_NONE, 1000, NULL, &error);
+    g_assert_no_error(error);
+    guint32 request_result = 0U;
+    g_variant_get(reply, "(u)", &request_result);
+    g_assert_cmpuint(request_result, ==, 1U);
+    g_variant_unref(reply);
+    const gchar *xml =
+        "<node><interface name='org.freedesktop.UPower.PowerProfiles'>"
+        "<property name='ActiveProfile' type='s' access='read'/>"
+        "<property name='PerformanceDegraded' type='s' access='read'/>"
+        "<property name='Profiles' type='aa{sv}' access='read'/>"
+        "</interface><interface name='net.hadess.PowerProfiles'>"
+        "<property name='ActiveProfile' type='s' access='read'/>"
+        "<property name='PerformanceDegraded' type='s' access='read'/>"
+        "<property name='Profiles' type='aa{sv}' access='read'/>"
+        "</interface></node>";
+    *node_info = g_dbus_node_info_new_for_xml(xml, &error);
+    g_assert_no_error(error);
+    static const GDBusInterfaceVTable vtable = {
+        .get_property = power_profile_mock_property
+    };
+    guint iface_index = g_strcmp0(mock->interface_name,
+        "org.freedesktop.UPower.PowerProfiles") == 0 ? 0U : 1U;
+    *registration = g_dbus_connection_register_object(connection, mock->path,
+        (*node_info)->interfaces[iface_index], &vtable, mock, NULL, &error);
+    g_assert_no_error(error);
+    g_assert_cmpuint(*registration, !=, 0U);
+}
+
+static void stop_power_profile_mock(GDBusConnection *connection,
+    const struct power_profile_mock *mock, guint registration,
+    GDBusNodeInfo *node_info)
+{
+    g_dbus_connection_unregister_object(connection, registration);
+    (void)g_dbus_connection_call_sync(connection, "org.freedesktop.DBus",
+        "/org/freedesktop/DBus", "org.freedesktop.DBus", "ReleaseName",
+        g_variant_new("(s)", mock->bus_name), G_VARIANT_TYPE("(u)"),
+        G_DBUS_CALL_FLAGS_NONE, 1000, NULL, NULL);
+    g_dbus_node_info_unref(node_info);
+}
+
+static gboolean power_profile_is_fresh(GVariant *reply)
+{
+    GVariant *status = g_variant_get_child_value(reply, 0U);
+    const gchar *state = NULL;
+    gboolean fresh = g_variant_lookup(status, "provider-state", "&s", &state)
+        && g_strcmp0(state, "fresh") == 0;
+    g_variant_unref(status);
+    return fresh;
+}
+
+static void test_power_profile_dbus_provider(struct test_fixture *fixture,
+                                              gconstpointer data)
+{
+    (void)data;
+    if (g_getenv("MC_SKIP_PROVIDER_DBUS")) {
+        g_test_skip("Private Properties.GetAll tests are skipped under this host GLib/GIO sanitizer build");
+        return;
+    }
+    mc_service_unregister(fixture->service);
+    fixture->service = NULL;
+    struct power_profile_mock modern = {
+        "org.freedesktop.UPower.PowerProfiles",
+        "/org/freedesktop/UPower/PowerProfiles",
+        "org.freedesktop.UPower.PowerProfiles"
+    };
+    guint registration = 0U;
+    GDBusNodeInfo *node_info = NULL;
+    start_power_profile_mock(fixture->connection, &modern, &registration,
+                             &node_info);
+    const struct mc_service_options options = {
+        .platform_snapshot_max_age_us = 700 * G_TIME_SPAN_MILLISECOND,
+        .platform_refresh_interval_ms = 100U
+    };
+    GError *error = NULL;
+    fixture->service = mc_service_register_with_options(fixture->connection,
+        &fixture->roots, &options, &error);
+    g_assert_no_error(error);
+    g_assert_nonnull(fixture->service);
+
+    GVariant *reply = NULL;
+    gint64 deadline = g_get_monotonic_time() + 3 * G_USEC_PER_SEC;
+    while (g_get_monotonic_time() < deadline) {
+        reply = call_method(fixture, "GetPowerProfileStatus",
+                            g_variant_new("()"), &error);
+        g_assert_no_error(error);
+        if (power_profile_is_fresh(reply)) break;
+        g_variant_unref(reply);
+        reply = NULL;
+        g_usleep(10000U);
+    }
+    g_assert_nonnull(reply);
+    g_assert_true(power_profile_is_fresh(reply));
+    GVariant *status = g_variant_get_child_value(reply, 0U);
+    const gchar *active = NULL;
+    g_assert_true(g_variant_lookup(status, "active-profile", "&s", &active));
+    g_assert_cmpstr(active, ==, "balanced");
+    g_variant_unref(status);
+    g_variant_unref(reply);
+
+    stop_power_profile_mock(fixture->connection, &modern, registration,
+                            node_info);
+    gint64 stale_deadline = g_get_monotonic_time() + 1000 *
+                            G_TIME_SPAN_MILLISECOND;
+    gboolean stale = FALSE;
+    while (!stale && g_get_monotonic_time() < stale_deadline) {
+        reply = call_method(fixture, "GetPowerProfileStatus",
+                            g_variant_new("()"), &error);
+        g_assert_no_error(error);
+        status = g_variant_get_child_value(reply, 0U);
+        const gchar *state = NULL;
+        stale = g_variant_lookup(status, "provider-state", "&s", &state) &&
+            g_strcmp0(state, "stale") == 0;
+        g_variant_unref(status);
+        g_variant_unref(reply);
+        if (!stale) g_usleep(10000U);
+    }
+    g_assert_true(stale);
+
+    struct power_profile_mock legacy = {
+        "net.hadess.PowerProfiles", "/net/hadess/PowerProfiles",
+        "net.hadess.PowerProfiles"
+    };
+    start_power_profile_mock(fixture->connection, &legacy, &registration,
+                             &node_info);
+    reply = NULL;
+    deadline = g_get_monotonic_time() + 3 * G_USEC_PER_SEC;
+    while (g_get_monotonic_time() < deadline) {
+        reply = call_method(fixture, "GetPowerProfileStatus",
+                            g_variant_new("()"), &error);
+        g_assert_no_error(error);
+        if (power_profile_is_fresh(reply)) break;
+        g_variant_unref(reply);
+        reply = NULL;
+        g_usleep(10000U);
+    }
+    g_assert_nonnull(reply);
+    g_assert_true(power_profile_is_fresh(reply));
+    g_variant_unref(reply);
+    mc_service_unregister(fixture->service);
+    fixture->service = NULL;
+    stop_power_profile_mock(fixture->connection, &legacy, registration,
+                            node_info);
 }
 
 static void test_duplicate_object_registration(struct test_fixture *fixture,
@@ -1301,10 +1539,14 @@ int main(int argc, char **argv)
     g_test_add_func("/providers/switcheroo-bounds",
                     test_switcheroo_parsing);
     g_test_add_func("/providers/upower-bounds", test_upower_parsing);
+    g_test_add_func("/providers/power-profile-bounds",
+                    test_power_profile_parsing);
     g_test_add("/providers/switcheroo-dbus", struct test_fixture, NULL,
         setup_fixture, test_switcheroo_dbus_provider, teardown_fixture);
     g_test_add("/providers/upower-dbus", struct test_fixture, NULL,
         setup_fixture, test_upower_dbus_provider, teardown_fixture);
+    g_test_add("/providers/power-profile-dbus", struct test_fixture, NULL,
+        setup_fixture, test_power_profile_dbus_provider, teardown_fixture);
     g_test_add("/dbus/duplicate-object", struct test_fixture, NULL,
         setup_fixture, test_duplicate_object_registration, teardown_fixture);
     g_test_add("/platform/missing-data", struct test_fixture, NULL,

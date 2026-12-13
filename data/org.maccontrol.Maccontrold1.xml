@@ -19,5 +19,8 @@
     <method name="GetDisplayStatus">
       <arg name="status" type="a{sv}" direction="out"/>
     </method>
+    <method name="GetPowerProfileStatus">
+      <arg name="status" type="a{sv}" direction="out"/>
+    </method>
   </interface>
 </node>

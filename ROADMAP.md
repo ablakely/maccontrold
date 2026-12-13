@@ -18,9 +18,10 @@
 - [x] Enumerate DRM cards from sysfs, checking runtime status before reading PCI identity. Suspended devices are represented with identity unqueried; no render node or GPU telemetry is opened.
 - [x] Query switcheroo-control devices with bounded asynchronous calls and keep its observations distinct from DRM identity, without waking suspended GPUs.
 - [x] Expose fresh per-process PRIME launch metadata as capability-discovered observations; distinguish that metadata from observed GPU state and desired policy.
-- [x] Read bounded UPower battery/AC observations from its documented read-only D-Bus properties; charge thresholds and CPU/power profile telemetry remain separate work.
+- [x] Read bounded UPower battery/AC observations and power-profile telemetry from documented read-only D-Bus properties; charge thresholds remain separate work.
+- [x] Discover supported standard power-profiles-daemon profiles and active/degraded state through modern and legacy D-Bus aliases; no policy mutation is performed.
 - [x] Read backlight and keyboard-backlight capability/brightness observations from standard kernel sysfs, with bounds and stale-aware D-Bus output.
-- [x] Verify provider absence independently: startup and provider loss do not require macfand, UPower, or switcheroo-control; stale readings are kept distinct from fresh capability advertisements.
+- [x] Verify provider absence independently: startup and provider loss do not require macfand, UPower, switcheroo-control, or power-profiles-daemon; stale readings are distinct from fresh capability advertisements.
 
 ## Phase 3 — Display management (early functional priority)
 - [ ] Define user-session backend and authenticated session API.
@@ -161,3 +162,13 @@ Read-only C/GLib/GIO service foundation exists on `codex/read-only-service-found
 - tests/run-system-bus-smoke.sh passed on a disposable system-type bus. It loaded the shipped D-Bus policy, registered the manually started service, verified GetVersion and GetDisplayStatus, restarted the bus, verified daemon reconnection, and shut down cleanly. Systemd D-Bus activation remains unqualified because this host does not run a system service manager.
 - No host brightness was changed, no system package/unit was installed or started, and no physical display policy was modified.
 - Next: rerun sanitizer/analyzer qualification, validate the D-Bus system policy on a disposable bus, then add standard power-profile readback if an existing provider exposes it.
+
+## Power profile readback checkpoint (2026-12-13)
+
+- Added cached GetPowerProfileStatus and the fresh-only capability power.profile-readback. This reports only provider state, the provider's active profile, its advertised profile list, and optional performance degradation reason.
+- Supports both documented D-Bus aliases: org.freedesktop.UPower.PowerProfiles at /org/freedesktop/UPower/PowerProfiles and legacy net.hadess.PowerProfiles at /net/hadess/PowerProfiles. Discovery is non-activating and asynchronous, with bounded owner/property call timeouts.
+- Parses documented ActiveProfile (s), Profiles (aa{sv}) Profile/Driver entries, and optional PerformanceDegraded (s). Lists are capped at 16, strings are length/UTF-8 bounded, duplicate profile names and active profiles absent from the provider list are rejected. No profile selection, profile hold, CPU governor, or power-limit action is performed.
+- Normal private-bus tests cover parser bounds, modern alias discovery, stale retention after provider loss, and fallback/recovery through the legacy alias. Normal, ASan/UBSan, and GCC -fanalyzer builds and suites all pass; provider Properties.GetAll integration is skipped in ASan due the separately documented host GLib/GIO worker-thread LeakSanitizer allocation.
+- Interface types and alias/path compatibility were checked against the [upstream power-profiles-daemon D-Bus reference](https://upower.pages.freedesktop.org/power-profiles-daemon/gdbus-org.freedesktop.UPower.PowerProfiles.html) and [Debian's generated reference](https://freedesktop-team.pages.debian.net/power-profiles-daemon/gdbus-org.freedesktop.UPower.PowerProfiles.html). Capability still means read-back availability only; it does not establish that a profile is safe or supported for direct control.
+- No host power-profile provider was called, no profile was selected, and no power policy changed.
+- Next: finish sanitizer/analyzer qualification, then investigate read-only standard CPU governor/energy-preference/RAPL observations and power-policy ownership conflicts.
