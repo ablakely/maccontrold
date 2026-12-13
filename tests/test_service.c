@@ -811,6 +811,21 @@ static const gchar fake_systemd_xml[] =
     "<method name='ListUnits'><arg type='a(ssssssouso)' direction='out'/>"
     "</method></interface></node>";
 
+static GDBusMethodInvocation *delayed_systemd_invocation;
+static gboolean delayed_systemd_reply_done;
+
+static gboolean return_delayed_systemd_reply(gpointer user_data)
+{
+    (void)user_data;
+    GVariantBuilder units;
+    g_variant_builder_init(&units, G_VARIANT_TYPE("a(ssssssouso)"));
+    g_dbus_method_invocation_return_value(delayed_systemd_invocation,
+        g_variant_new("(@a(ssssssouso))", g_variant_builder_end(&units)));
+    g_clear_object(&delayed_systemd_invocation);
+    delayed_systemd_reply_done = TRUE;
+    return G_SOURCE_REMOVE;
+}
+
 static void fake_systemd_method_call(GDBusConnection *connection,
     const gchar *sender, const gchar *object_path, const gchar *interface_name,
     const gchar *method_name, GVariant *parameters,
@@ -827,6 +842,13 @@ static void fake_systemd_method_call(GDBusConnection *connection,
             G_DBUS_ERROR_UNKNOWN_METHOD, "Unsupported fake method");
         return;
     }
+    if (g_getenv("MC_DELAY_SYSTEMD_LISTUNITS")) {
+        g_assert_null(delayed_systemd_invocation);
+        delayed_systemd_invocation = g_object_ref(invocation);
+        delayed_systemd_reply_done = FALSE;
+        g_timeout_add(300U, return_delayed_systemd_reply, NULL);
+        return;
+    }
     GVariantBuilder units;
     g_variant_builder_init(&units, G_VARIANT_TYPE("a(ssssssouso)"));
     g_variant_builder_add(&units, "(ssssssouso)", "tuned.service",
@@ -834,6 +856,80 @@ static void fake_systemd_method_call(GDBusConnection *connection,
         "/org/freedesktop/systemd1/unit/tuned_2eservice", 0U, "", "/");
     g_dbus_method_invocation_return_value(invocation,
         g_variant_new("(@a(ssssssouso))", g_variant_builder_end(&units)));
+}
+
+static void test_unregister_cancels_pending_policy_query(
+    struct test_fixture *fixture, gconstpointer data)
+{
+    (void)data;
+    if (g_getenv("MC_SKIP_PROVIDER_DBUS")) {
+        g_test_skip("Provider D-Bus message decoding has a host GLib/GIO sanitizer allocation");
+        return;
+    }
+    mc_service_unregister(fixture->service);
+    fixture->service = NULL;
+    GError *error = NULL;
+    GDBusNodeInfo *node = g_dbus_node_info_new_for_xml(fake_systemd_xml, &error);
+    g_assert_no_error(error);
+    const GDBusInterfaceVTable vtable = {
+        .method_call = fake_systemd_method_call
+    };
+    guint registration = g_dbus_connection_register_object(fixture->connection,
+        "/org/freedesktop/systemd1", node->interfaces[0], &vtable, NULL,
+        NULL, &error);
+    g_assert_no_error(error);
+    g_assert_cmpuint(registration, >, 0U);
+    GVariant *name_reply = g_dbus_connection_call_sync(fixture->connection,
+        "org.freedesktop.DBus", "/org/freedesktop/DBus",
+        "org.freedesktop.DBus", "RequestName",
+        g_variant_new("(su)", "org.freedesktop.systemd1", 0U),
+        G_VARIANT_TYPE("(u)"), G_DBUS_CALL_FLAGS_NONE, 1000, NULL, &error);
+    g_assert_no_error(error);
+    guint32 name_result = 0U;
+    g_variant_get(name_reply, "(u)", &name_result);
+    g_assert_cmpuint(name_result, ==, 1U);
+    g_variant_unref(name_reply);
+
+    g_setenv("MC_DELAY_SYSTEMD_LISTUNITS", "1", TRUE);
+    delayed_systemd_invocation = NULL;
+    delayed_systemd_reply_done = FALSE;
+    const struct mc_service_options options = {
+        .platform_snapshot_max_age_us = 15 * G_USEC_PER_SEC,
+        .platform_refresh_interval_ms = 60U * 1000U
+    };
+    fixture->service = mc_service_register_with_options(fixture->connection,
+        &fixture->roots, &options, &error);
+    g_assert_no_error(error);
+    g_assert_nonnull(fixture->service);
+    gint64 deadline = g_get_monotonic_time() + G_USEC_PER_SEC;
+    while (!delayed_systemd_invocation && g_get_monotonic_time() < deadline) {
+        while (g_main_context_iteration(NULL, FALSE)) { }
+        g_usleep(1000U);
+    }
+    g_assert_nonnull(delayed_systemd_invocation);
+
+    gint64 start = g_get_monotonic_time();
+    mc_service_unregister(fixture->service);
+    fixture->service = NULL;
+    gint64 elapsed = g_get_monotonic_time() - start;
+    g_assert_cmpint(elapsed, <, 250 * 1000);
+    g_assert_false(delayed_systemd_reply_done);
+
+    deadline = g_get_monotonic_time() + G_USEC_PER_SEC;
+    while (!delayed_systemd_reply_done && g_get_monotonic_time() < deadline) {
+        while (g_main_context_iteration(NULL, FALSE)) { }
+        g_usleep(1000U);
+    }
+    g_assert_true(delayed_systemd_reply_done);
+    g_unsetenv("MC_DELAY_SYSTEMD_LISTUNITS");
+    (void)g_dbus_connection_call_sync(fixture->connection,
+        "org.freedesktop.DBus", "/org/freedesktop/DBus",
+        "org.freedesktop.DBus", "ReleaseName",
+        g_variant_new("(s)", "org.freedesktop.systemd1"),
+        G_VARIANT_TYPE("(u)"), G_DBUS_CALL_FLAGS_NONE, 1000, NULL, &error);
+    g_assert_no_error(error);
+    g_dbus_connection_unregister_object(fixture->connection, registration);
+    g_dbus_node_info_unref(node);
 }
 
 static void test_policy_status_active_manager(
@@ -2017,6 +2113,9 @@ int main(int argc, char **argv)
     g_test_add("/dbus/policy-status-active-manager",
         struct test_fixture, NULL, setup_fixture,
         test_policy_status_active_manager, teardown_fixture);
+    g_test_add("/dbus/unregister-pending-policy-query",
+        struct test_fixture, NULL, setup_fixture,
+        test_unregister_cancels_pending_policy_query, teardown_fixture);
     g_test_add("/dbus/malformed-unsupported", struct test_fixture, NULL,
         setup_fixture, test_malformed_and_unsupported_calls, teardown_fixture);
     g_test_add_func("/providers/switcheroo-bounds",
