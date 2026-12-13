@@ -54,7 +54,7 @@ privileged helper, mutation method, or write capability is installed.
 
 | Operation | Initial direction | Authorization and safety gate |
 |---|---|---|
-| Select power profile | Prefer the existing power-profiles-daemon API directly when it can authorize the user session | Do not proxy the operation as the `maccontrold` service identity unless caller authorization is preserved end to end |
+| Select power profile | Use the existing power-profiles-daemon API directly from the user's D-Bus connection; the build-tree macctl prototype follows this path | Debian power-profiles-daemon 0.12 checks `net.hadess.PowerProfiles.switch-profile` against the original `sender` during `ActiveProfile` property setting. Preserve that provider check; do not proxy as the `maccontrold` service UID. Installed Polkit defaults and interactive prompting still vary by distribution and need qualification. |
 | Set battery charge thresholds | Keep unsupported until a narrow privileged broker can validate the exact battery, supported ABI, start/end relationship, readback, and rollback | Polkit action must be tied to the original caller; never accept arbitrary device paths |
 | Set backlight | Prefer the session/logind provider that already owns authorization | Keep user-session targeting explicit; do not make a system-wide arbitrary sysfs setter |
 | Set CPU governor, EPP, or RAPL limits | Keep unsupported until a single policy owner and conflict arbitration are established | Unit-state diagnostics alone are insufficient; validate hardware limits and observed result |
