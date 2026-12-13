@@ -3,7 +3,9 @@
 #include <string.h>
 
 struct mc_service {
+    gatomicrefcount references;
     GDBusConnection *connection;
+    GCancellable *provider_cancellable;
     GDBusNodeInfo *introspection;
     struct mc_platform_roots roots;
     gchar *sysfs_root;
@@ -15,9 +17,38 @@ struct mc_service {
     gchar **capabilities;
     guint8 *graphics_snapshot_data;
     gsize graphics_snapshot_length;
-    gint64 graphics_observed_monotonic_us;
+    gint64 drm_observed_monotonic_us;
+    guint8 *switcheroo_snapshot_data;
+    gsize switcheroo_snapshot_length;
+    gint64 switcheroo_observed_monotonic_us;
+    gboolean switcheroo_pending;
+    gboolean closing;
     gint64 snapshot_max_age_us;
 };
+
+static struct mc_service *service_ref(struct mc_service *service)
+{
+    g_atomic_ref_count_inc(&service->references);
+    return service;
+}
+
+static void service_unref(struct mc_service *service)
+{
+    if (!g_atomic_ref_count_dec(&service->references)) return;
+    g_clear_pointer(&service->platform_snapshot, mc_observation_free);
+    g_free(service->graphics_snapshot_data);
+    g_free(service->switcheroo_snapshot_data);
+    g_strfreev(service->capabilities);
+    g_clear_pointer(&service->introspection, g_dbus_node_info_unref);
+    g_clear_object(&service->provider_cancellable);
+    g_clear_object(&service->connection);
+    g_free(service->sysfs_root);
+    g_free(service->proc_root);
+    g_free(service->os_release_path);
+    g_free(service);
+}
+
+static void query_switcheroo(struct mc_service *service);
 
 static const gchar introspection_xml[] =
     "<node>"
@@ -59,19 +90,63 @@ static void refresh_platform_snapshot(struct mc_service *service)
 {
     GVariant *properties = mc_platform_properties(&service->roots);
     GVariant *capability_variant = mc_platform_capabilities(&service->roots);
+    GVariant *drm_devices = g_variant_ref_sink(mc_graphics_devices(&service->roots));
+    gboolean drm_present = g_variant_n_children(drm_devices) > 0U;
+    GVariantBuilder graphics_builder;
+    g_variant_builder_init(&graphics_builder, G_VARIANT_TYPE("a(sa{sv})"));
+    GVariantIter device_iter;
+    const gchar *device_id = NULL;
+    GVariant *device_properties = NULL;
+    g_variant_iter_init(&device_iter, drm_devices);
+    while (g_variant_iter_next(&device_iter, "(&s@a{sv})", &device_id,
+                               &device_properties)) {
+        g_variant_builder_add(&graphics_builder, "(s@a{sv})", device_id,
+                              device_properties);
+        g_variant_unref(device_properties);
+    }
+    g_variant_unref(drm_devices);
+    gint64 now = g_get_monotonic_time();
+    gboolean switcheroo_fresh = service->switcheroo_observed_monotonic_us > 0 &&
+        now >= service->switcheroo_observed_monotonic_us &&
+        now - service->switcheroo_observed_monotonic_us <=
+            service->snapshot_max_age_us;
+    gboolean switcheroo_devices_present = FALSE;
+    if (service->switcheroo_snapshot_data &&
+        service->switcheroo_snapshot_length > 0U) {
+        guint8 *switcheroo_copy = g_try_malloc(service->switcheroo_snapshot_length);
+        if (switcheroo_copy) {
+            memcpy(switcheroo_copy, service->switcheroo_snapshot_data,
+                   service->switcheroo_snapshot_length);
+            GVariant *switcheroo_devices = g_variant_ref_sink(g_variant_new_from_data(
+                G_VARIANT_TYPE("a(sa{sv})"), switcheroo_copy,
+                service->switcheroo_snapshot_length, TRUE, g_free,
+                switcheroo_copy));
+            GVariantIter switcheroo_iter;
+            g_variant_iter_init(&switcheroo_iter, switcheroo_devices);
+            while (g_variant_iter_next(&switcheroo_iter, "(&s@a{sv})",
+                                       &device_id, &device_properties)) {
+                g_variant_builder_add(&graphics_builder, "(s@a{sv})",
+                                      device_id, device_properties);
+                g_variant_unref(device_properties);
+                switcheroo_devices_present = TRUE;
+            }
+            g_variant_unref(switcheroo_devices);
+        }
+    }
     GVariant *graphics_variant = g_variant_ref_sink(
-        mc_graphics_devices(&service->roots));
-    gboolean graphics_present = g_variant_n_children(graphics_variant) > 0U;
+        g_variant_builder_end(&graphics_builder));
     gsize graphics_length = g_variant_get_size(graphics_variant);
     guint8 *graphics_data = g_try_malloc(MAX(graphics_length, 1U));
     if (graphics_data && graphics_length)
-        memcpy(graphics_data, g_variant_get_data(graphics_variant),
-               graphics_length);
+        memcpy(graphics_data, g_variant_get_data(graphics_variant), graphics_length);
     g_variant_unref(graphics_variant);
-    graphics_present = graphics_present && graphics_data != NULL;
+    gboolean switcheroo_present = switcheroo_devices_present &&
+                                  switcheroo_fresh;
     gsize capability_count = g_variant_n_children(capability_variant);
+    gsize graphics_capability_count = (drm_present ? 1U : 0U) +
+                                      (switcheroo_present ? 1U : 0U);
     gchar **capabilities = g_try_new0(gchar *, capability_count +
-                                      (graphics_present ? 2U : 1U));
+                                      graphics_capability_count + 1U);
     if (capabilities) {
         for (gsize i = 0; i < capability_count; i++) {
             GVariant *child = g_variant_get_child_value(capability_variant, i);
@@ -83,11 +158,20 @@ static void refresh_platform_snapshot(struct mc_service *service)
                 break;
             }
         }
-        if (capabilities && graphics_present)
-            capabilities[capability_count] = g_strdup(
+        gsize next_capability = capability_count;
+        if (capabilities && drm_present)
+            capabilities[next_capability++] = g_strdup(
                 "graphics.drm-enumeration");
-        if (capabilities && graphics_present &&
-            !capabilities[capability_count]) {
+        if (capabilities && drm_present &&
+            !capabilities[next_capability - 1U]) {
+            g_strfreev(capabilities);
+            capabilities = NULL;
+        }
+        if (capabilities && switcheroo_present)
+            capabilities[next_capability++] = g_strdup(
+                "graphics.switcheroo-launch-metadata");
+        if (capabilities && switcheroo_present &&
+            !capabilities[next_capability - 1U]) {
             g_strfreev(capabilities);
             capabilities = NULL;
         }
@@ -104,15 +188,98 @@ static void refresh_platform_snapshot(struct mc_service *service)
         g_free(service->graphics_snapshot_data);
         service->graphics_snapshot_data = graphics_data;
         service->graphics_snapshot_length = graphics_length;
-        service->graphics_observed_monotonic_us = observed;
+        service->drm_observed_monotonic_us = observed;
     }
 }
 
 static gboolean refresh_timer(gpointer user_data)
 {
     struct mc_service *service = user_data;
+    if (service->closing) return G_SOURCE_REMOVE;
     refresh_platform_snapshot(service);
+    query_switcheroo(service);
     return G_SOURCE_CONTINUE;
+}
+
+static void switcheroo_properties_done(GObject *source, GAsyncResult *result,
+                                       gpointer user_data)
+{
+    struct mc_service *service = user_data;
+    GError *error = NULL;
+    GVariant *reply = g_dbus_connection_call_finish(G_DBUS_CONNECTION(source),
+                                                    result, &error);
+    service->switcheroo_pending = FALSE;
+    if (!service->closing && reply) {
+        GVariant *properties = g_variant_get_child_value(reply, 0U);
+        GVariant *devices = mc_switcheroo_devices(properties, &error);
+        g_variant_unref(properties);
+        if (devices) {
+            devices = g_variant_ref_sink(devices);
+            gsize length = g_variant_get_size(devices);
+            guint8 *data = g_try_malloc(MAX(length, 1U));
+            if (data) {
+                if (length)
+                    memcpy(data, g_variant_get_data(devices), length);
+                g_free(service->switcheroo_snapshot_data);
+                service->switcheroo_snapshot_data = data;
+                service->switcheroo_snapshot_length = length;
+                service->switcheroo_observed_monotonic_us =
+                    g_get_monotonic_time();
+                refresh_platform_snapshot(service);
+            }
+            g_variant_unref(devices);
+        }
+    }
+    if (error) {
+        g_debug("switcheroo-control observation unavailable: %s",
+                error->message);
+        g_error_free(error);
+    }
+    g_clear_pointer(&reply, g_variant_unref);
+    service_unref(service);
+}
+
+static void switcheroo_name_owner_done(GObject *source, GAsyncResult *result,
+                                       gpointer user_data)
+{
+    struct mc_service *service = user_data;
+    GError *error = NULL;
+    GVariant *reply = g_dbus_connection_call_finish(G_DBUS_CONNECTION(source),
+                                                    result, &error);
+    gboolean has_owner = FALSE;
+    if (reply) g_variant_get(reply, "(b)", &has_owner);
+    g_clear_pointer(&reply, g_variant_unref);
+    if (!service->closing && !error && has_owner) {
+        g_dbus_connection_call(service->connection,
+            "net.hadess.SwitcherooControl", "/net/hadess/SwitcherooControl",
+            "org.freedesktop.DBus.Properties", "GetAll",
+            g_variant_new("(s)", "net.hadess.SwitcherooControl"),
+            G_VARIANT_TYPE("(a{sv})"), G_DBUS_CALL_FLAGS_NO_AUTO_START,
+            750, service->provider_cancellable,
+            switcheroo_properties_done, service);
+        g_clear_error(&error);
+        return;
+    }
+    service->switcheroo_pending = FALSE;
+    if (error) {
+        g_debug("switcheroo-control owner lookup unavailable: %s",
+                error->message);
+        g_error_free(error);
+    }
+    service_unref(service);
+}
+
+static void query_switcheroo(struct mc_service *service)
+{
+    if (service->closing || service->switcheroo_pending ||
+        g_dbus_connection_is_closed(service->connection)) return;
+    service->switcheroo_pending = TRUE;
+    g_dbus_connection_call(service->connection, "org.freedesktop.DBus",
+        "/org/freedesktop/DBus", "org.freedesktop.DBus", "NameHasOwner",
+        g_variant_new("(s)", "net.hadess.SwitcherooControl"),
+        G_VARIANT_TYPE("(b)"), G_DBUS_CALL_FLAGS_NONE, 250,
+        service->provider_cancellable,
+        switcheroo_name_owner_done, service_ref(service));
 }
 
 static void method_call(GDBusConnection *connection, const gchar *sender,
@@ -173,10 +340,6 @@ static void method_call(GDBusConnection *connection, const gchar *sender,
         GVariantBuilder devices;
         g_variant_builder_init(&devices, G_VARIANT_TYPE("a(sa{sv})"));
         gint64 now = g_get_monotonic_time();
-        gint64 age = now >= service->graphics_observed_monotonic_us
-            ? now - service->graphics_observed_monotonic_us : 0;
-        const gchar *snapshot_state = age <= service->snapshot_max_age_us
-            ? "fresh" : "stale";
         GVariantIter iter;
         const gchar *identifier = NULL;
         GVariant *old_properties = NULL;
@@ -185,6 +348,13 @@ static void method_call(GDBusConnection *connection, const gchar *sender,
                                    &old_properties)) {
             GVariantDict properties;
             g_variant_dict_init(&properties, old_properties);
+            gboolean is_switcheroo = g_str_has_prefix(identifier, "switcheroo:");
+            gint64 observed = is_switcheroo
+                ? service->switcheroo_observed_monotonic_us
+                : service->drm_observed_monotonic_us;
+            gint64 age = observed > 0 && now >= observed ? now - observed : 0;
+            const gchar *snapshot_state = observed > 0 &&
+                age <= service->snapshot_max_age_us ? "fresh" : "stale";
             g_variant_dict_insert(&properties, "snapshot-state", "s",
                                   snapshot_state);
             g_variant_dict_insert(&properties, "snapshot-age-usec", "t",
@@ -235,7 +405,9 @@ struct mc_service *mc_service_register_with_options(
                             "Unable to allocate MacControl service state");
         return NULL;
     }
+    g_atomic_ref_count_init(&service->references);
     service->connection = g_object_ref(connection);
+    service->provider_cancellable = g_cancellable_new();
     service->platform_snapshot = mc_observation_new(
         options->platform_snapshot_max_age_us);
     service->snapshot_max_age_us = options->platform_snapshot_max_age_us;
@@ -260,6 +432,7 @@ struct mc_service *mc_service_register_with_options(
         MACCONTROLD_OBJECT_PATH, service->introspection->interfaces[0],
         &interface_vtable, service, NULL, error);
     if (!service->registration_id) goto fail;
+    query_switcheroo(service);
     return service;
 fail:
     mc_service_unregister(service);
@@ -280,17 +453,18 @@ struct mc_service *mc_service_register(GDBusConnection *connection,
 void mc_service_unregister(struct mc_service *service)
 {
     if (!service) return;
+    if (service->closing) return;
+    service->closing = TRUE;
+    if (service->refresh_source) {
+        g_source_remove(service->refresh_source);
+        service->refresh_source = 0U;
+    }
     if (service->registration_id && service->connection)
         g_dbus_connection_unregister_object(service->connection,
                                              service->registration_id);
-    if (service->refresh_source) g_source_remove(service->refresh_source);
-    g_clear_pointer(&service->platform_snapshot, mc_observation_free);
-    g_free(service->graphics_snapshot_data);
-    g_strfreev(service->capabilities);
-    g_clear_pointer(&service->introspection, g_dbus_node_info_unref);
-    g_clear_object(&service->connection);
-    g_free(service->sysfs_root);
-    g_free(service->proc_root);
-    g_free(service->os_release_path);
-    g_free(service);
+    service->registration_id = 0U;
+    g_cancellable_cancel(service->provider_cancellable);
+    while (service->switcheroo_pending)
+        g_main_context_iteration(g_main_context_default(), TRUE);
+    service_unref(service);
 }

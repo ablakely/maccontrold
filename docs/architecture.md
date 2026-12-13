@@ -33,7 +33,7 @@ Future typed mutations, not implemented or promised: SetPowerProfile(s)->s, SetG
 ## Providers
 
 - Platform: DMI, OS release, kernel identity, CPU topology and memory; no unnecessary serial number publication.
-- Graphics: DRM/sysfs and switcheroo-control; distinguish enumerated, active, suspended, unavailable and unknown. The current DRM inventory checks runtime status before PCI IDs and avoids identity reads while suspended. It never opens render nodes; GPU telemetry remains unavailable. External connector dependencies constrain policy.
+- Graphics: DRM/sysfs and switcheroo-control; distinguish enumerated, active, suspended, unavailable and unknown. The current DRM inventory checks runtime status before PCI IDs and avoids identity reads while suspended. It never opens render nodes; GPU telemetry remains unavailable. switcheroo-control is queried asynchronously after a non-activating name-owner check, with 250 ms owner-lookup and 750 ms property-call bounds. Its typed launch environment is separate from DRM identity and is only metadata for a session client; it never implies power control. Provider entries retain their own monotonic freshness, and the capability is removed when its snapshot expires. External connector dependencies constrain policy.
 - Power: UPower, existing power-profile provider, logind and standard power-supply/cpufreq interfaces. Standard battery thresholds only when supported. Backlight via documented interfaces with authorization.
 - Cooling: consume independent macfand observations when useful, never own or write fan controls. Failure of either service must not compromise the other.
 - Diagnostics: bounded and redacted snapshots with provider health, age, capability and failure reason.

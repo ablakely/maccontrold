@@ -2,7 +2,7 @@
 
 MacControl's independent Linux platform-management service. It coordinates capability-aware graphics, display, CPU/power, battery, backlight, inventory and diagnostics providers for macctl and MacApplet.
 
-**Status:** a read-only service foundation is published on `codex/read-only-service-foundation`. The daemon is buildable and testable without root. No system service, hardware policy mutation, GPU operation or package installation is enabled.
+**Status:** the `codex/read-only-service-foundation` branch contains a buildable read-only system service, cached platform inventory, runtime-aware DRM enumeration, and optional switcheroo-control launch metadata. It requires no root for development. No hardware policy mutation, GPU operation or host package installation is enabled.
 
 ## Design
 
@@ -13,7 +13,7 @@ MacControl's independent Linux platform-management service. It coordinates capab
 - Run on ordinary Linux installations as well as Apple hardware; no dependency on linux-crackbook.
 - macfand retains independent cooling policy and hardware ownership.
 
-The API currently exposes version, capability discovery, typed platform identity, a read-only DRM card inventory, and explicit unavailable power-provider status. DRM identity is read only when `power/runtime_status` reports active or unsupported; suspended cards are listed with `gpu-identity-state=not-read-while-suspended` and no vendor/device reads, while unknown runtime state also suppresses identity reads. Each device includes `snapshot-state` and `snapshot-age-usec`. No render node, GPU temperature, utilization, SMC, or power control is queried. Platform snapshots are read on service startup and refreshed on a five-second main-context timer; platform freshness expires after fifteen seconds. The reader uses bounded DMI, CPU-present, OS release, kernel release, and memory files. Serial numbers are excluded. No temperature or power value is fabricated when a provider is absent.
+The API currently exposes version, capability discovery, typed platform identity, a read-only DRM card inventory, optional switcheroo-control launch metadata, and explicit unavailable power-provider status. DRM identity is read only when `power/runtime_status` reports active or unsupported; suspended cards are listed with `gpu-identity-state=not-read-while-suspended` and no vendor/device reads, while unknown runtime state also suppresses identity reads. Each device includes provider-specific `snapshot-state` and `snapshot-age-usec`. Switcheroo-control is checked asynchronously only when already running, and its `Environment` values describe per-process launch preferences; they never trigger GPU power changes. No render node, GPU temperature, utilization, SMC, or power control is queried. Platform snapshots are read on service startup and refreshed on a five-second main-context timer; platform freshness expires after fifteen seconds. The reader uses bounded DMI, CPU-present, OS release, kernel release, and memory files. Serial numbers are excluded. No temperature or power value is fabricated when a provider is absent.
 
 ## Build and isolated development
 

@@ -7,7 +7,8 @@ gio_unix_dep = dependency('gio-unix-2.0', version: '>=2.70')
 inc = include_directories('include')
 
 service_lib = static_library('maccontrold-service',
-  ['src/service.c', 'src/platform.c', 'src/observation.c', 'src/graphics.c'],
+  ['src/service.c', 'src/platform.c', 'src/observation.c', 'src/graphics.c',
+   'src/switcheroo.c'],
   include_directories: inc,
   dependencies: [glib_dep, gio_dep])
 
@@ -19,8 +20,12 @@ test_service = executable('test-maccontrold-service',
   'tests/test_service.c', include_directories: inc, link_with: service_lib,
   dependencies: [glib_dep, gio_dep],
   c_args: ['-DMC_SOURCE_DIR="' + meson.project_source_root() + '"'])
+test_environment = []
+if get_option('b_sanitize') != 'none'
+  test_environment += ['MC_SKIP_SWITCHEROO_DBUS=1']
+endif
 test('service API and read-only platform snapshot', test_service,
-  timeout: 30)
+  timeout: 30, env: test_environment)
 
 install_data('data/org.maccontrol.Maccontrold1.xml',
   install_dir: join_paths(get_option('datadir'), 'dbus-1', 'interfaces'))

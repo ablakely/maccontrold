@@ -269,6 +269,19 @@ static void test_unavailable_providers_are_explicit(
     g_variant_unref(devices);
     g_variant_unref(reply);
 
+    reply = call_method(fixture, "GetCapabilities", g_variant_new("()"), NULL);
+    GVariant *capabilities = g_variant_get_child_value(reply, 0U);
+    gboolean switcheroo_capability = FALSE;
+    GVariantIter capability_iter;
+    const gchar *capability = NULL;
+    g_variant_iter_init(&capability_iter, capabilities);
+    while (g_variant_iter_next(&capability_iter, "&s", &capability))
+        if (g_strcmp0(capability, "graphics.switcheroo-launch-metadata") == 0)
+            switcheroo_capability = TRUE;
+    g_assert_false(switcheroo_capability);
+    g_variant_unref(capabilities);
+    g_variant_unref(reply);
+
     reply = call_method(fixture, "GetPowerStatus", g_variant_new("()"), NULL);
     GVariant *status = g_variant_get_child_value(reply, 0);
     gboolean available = TRUE;
@@ -396,6 +409,338 @@ static void test_malformed_and_unsupported_calls(
     g_assert_null(reply);
     g_assert_error(error, G_DBUS_ERROR, G_DBUS_ERROR_UNKNOWN_METHOD);
     g_clear_error(&error);
+}
+
+static GVariant *switcheroo_properties(guint32 declared_count,
+                                      const gchar *const *environment,
+                                      gsize environment_count)
+{
+    GVariantBuilder environment_builder;
+    g_variant_builder_init(&environment_builder, G_VARIANT_TYPE("as"));
+    for (gsize i = 0; i < environment_count; i++)
+        g_variant_builder_add(&environment_builder, "s", environment[i]);
+
+    GVariantBuilder gpu;
+    g_variant_builder_init(&gpu, G_VARIANT_TYPE("a{sv}"));
+    g_variant_builder_add(&gpu, "{sv}", "Name",
+                          g_variant_new_string("Synthetic Discrete GPU"));
+    g_variant_builder_add(&gpu, "{sv}", "Environment",
+                          g_variant_builder_end(&environment_builder));
+    g_variant_builder_add(&gpu, "{sv}", "Default",
+                          g_variant_new_boolean(FALSE));
+    GVariantBuilder gpus;
+    g_variant_builder_init(&gpus, G_VARIANT_TYPE("a(a{sv})"));
+    g_variant_builder_add(&gpus, "(@a{sv})", g_variant_builder_end(&gpu));
+
+    GVariantBuilder properties;
+    g_variant_builder_init(&properties, G_VARIANT_TYPE("a{sv}"));
+    g_variant_builder_add(&properties, "{sv}", "NumGPUs",
+                          g_variant_new_uint32(declared_count));
+    g_variant_builder_add(&properties, "{sv}", "GPUs",
+                          g_variant_builder_end(&gpus));
+    return g_variant_ref_sink(g_variant_builder_end(&properties));
+}
+
+static const gchar switcheroo_mock_xml[] =
+    "<node><interface name='net.hadess.SwitcherooControl'>"
+    "<property name='NumGPUs' type='u' access='read'/>"
+    "<property name='GPUs' type='a(a{sv})' access='read'/>"
+    "</interface></node>";
+
+static GVariant *switcheroo_mock_get_property(GDBusConnection *connection,
+    const gchar *sender, const gchar *object_path, const gchar *interface_name,
+    const gchar *property_name, GError **error, gpointer user_data)
+{
+    (void)connection;
+    (void)sender;
+    (void)object_path;
+    (void)interface_name;
+    (void)error;
+    (void)user_data;
+    if (g_strcmp0(property_name, "NumGPUs") == 0)
+        return g_variant_ref_sink(g_variant_new_uint32(1U));
+    if (g_strcmp0(property_name, "GPUs") == 0) {
+        GVariantBuilder environment;
+        g_variant_builder_init(&environment, G_VARIANT_TYPE("as"));
+        g_variant_builder_add(&environment, "s", "DRI_PRIME");
+        g_variant_builder_add(&environment, "s", "pci-0000_01_00_0");
+        GVariantBuilder gpu;
+        g_variant_builder_init(&gpu, G_VARIANT_TYPE("a{sv}"));
+        g_variant_builder_add(&gpu, "{sv}", "Name",
+                              g_variant_new_string("Synthetic GPU"));
+        g_variant_builder_add(&gpu, "{sv}", "Environment",
+                              g_variant_builder_end(&environment));
+        g_variant_builder_add(&gpu, "{sv}", "Default",
+                              g_variant_new_boolean(FALSE));
+        GVariantBuilder gpus;
+        g_variant_builder_init(&gpus, G_VARIANT_TYPE("a(a{sv})"));
+        g_variant_builder_add(&gpus, "(@a{sv})",
+                              g_variant_builder_end(&gpu));
+        return g_variant_ref_sink(g_variant_builder_end(&gpus));
+    }
+    return NULL;
+}
+
+static void start_switcheroo_mock(GDBusConnection *connection,
+                                 guint *registration_id,
+                                 GDBusNodeInfo **node_info)
+{
+    GError *error = NULL;
+    GVariant *reply = g_dbus_connection_call_sync(connection,
+        "org.freedesktop.DBus", "/org/freedesktop/DBus",
+        "org.freedesktop.DBus", "RequestName",
+        g_variant_new("(su)", "net.hadess.SwitcherooControl", 0U),
+        G_VARIANT_TYPE("(u)"), G_DBUS_CALL_FLAGS_NONE, 1000, NULL, &error);
+    g_assert_no_error(error);
+    guint32 request_result = 0U;
+    g_variant_get(reply, "(u)", &request_result);
+    g_assert_cmpuint(request_result, ==, 1U);
+    g_variant_unref(reply);
+
+    *node_info = g_dbus_node_info_new_for_xml(switcheroo_mock_xml, &error);
+    g_assert_no_error(error);
+    static const GDBusInterfaceVTable vtable = {
+        .get_property = switcheroo_mock_get_property
+    };
+    *registration_id = g_dbus_connection_register_object(connection,
+        "/net/hadess/SwitcherooControl", (*node_info)->interfaces[0],
+        &vtable, NULL, NULL, &error);
+    g_assert_no_error(error);
+    g_assert_cmpuint(*registration_id, !=, 0U);
+}
+
+static void stop_switcheroo_mock(GDBusConnection *connection,
+                                 guint registration_id,
+                                 GDBusNodeInfo *node_info)
+{
+    g_dbus_connection_unregister_object(connection, registration_id);
+    (void)g_dbus_connection_call_sync(connection, "org.freedesktop.DBus",
+        "/org/freedesktop/DBus", "org.freedesktop.DBus", "ReleaseName",
+        g_variant_new("(s)", "net.hadess.SwitcherooControl"),
+        G_VARIANT_TYPE("(u)"), G_DBUS_CALL_FLAGS_NONE, 1000, NULL, NULL);
+    g_dbus_node_info_unref(node_info);
+}
+
+static gboolean graphics_reply_has_switcheroo(GVariant *reply)
+{
+    GVariant *devices = g_variant_get_child_value(reply, 0U);
+    gboolean found = FALSE;
+    GVariantIter iter;
+    const gchar *id = NULL;
+    GVariant *properties = NULL;
+    g_variant_iter_init(&iter, devices);
+    while (g_variant_iter_next(&iter, "(&s@a{sv})", &id, &properties)) {
+        if (g_str_has_prefix(id, "switcheroo:")) {
+            const gchar *name = NULL;
+            const gchar *state = NULL;
+            g_assert_true(g_variant_lookup(properties, "gpu-name", "&s", &name));
+            g_assert_cmpstr(name, ==, "Synthetic GPU");
+            g_assert_true(g_variant_lookup(properties, "snapshot-state", "&s",
+                                            &state));
+            GVariant *environment = g_variant_lookup_value(properties,
+                "launch-environment", G_VARIANT_TYPE("a(ss)"));
+            g_assert_nonnull(environment);
+            const gchar *key = NULL, *value = NULL;
+            g_variant_get_child(environment, 0U, "(&s&s)", &key, &value);
+            g_assert_cmpstr(key, ==, "DRI_PRIME");
+            g_assert_cmpstr(value, ==, "pci-0000_01_00_0");
+            g_variant_unref(environment);
+            found = g_strcmp0(state, "fresh") == 0;
+        }
+        g_variant_unref(properties);
+    }
+    g_variant_unref(devices);
+    return found;
+}
+
+static gboolean graphics_reply_has_stale_switcheroo(GVariant *reply)
+{
+    GVariant *devices = g_variant_get_child_value(reply, 0U);
+    gboolean found_stale = FALSE;
+    GVariantIter iter;
+    const gchar *id = NULL;
+    GVariant *properties = NULL;
+    g_variant_iter_init(&iter, devices);
+    while (g_variant_iter_next(&iter, "(&s@a{sv})", &id, &properties)) {
+        if (g_str_has_prefix(id, "switcheroo:")) {
+            const gchar *state = NULL;
+            guint64 age = 0U;
+            g_assert_true(g_variant_lookup(properties, "snapshot-state", "&s",
+                                            &state));
+            g_assert_true(g_variant_lookup(properties, "snapshot-age-usec", "t",
+                                            &age));
+            found_stale = g_strcmp0(state, "stale") == 0 &&
+                          age > 2U * G_USEC_PER_SEC;
+        }
+        g_variant_unref(properties);
+    }
+    g_variant_unref(devices);
+    return found_stale;
+}
+
+static void test_switcheroo_dbus_provider(struct test_fixture *fixture,
+                                          gconstpointer data)
+{
+    (void)data;
+    if (g_getenv("MC_SKIP_SWITCHEROO_DBUS")) {
+        g_test_skip("Private GDBus Properties.GetAll triggers a 140-byte GLib/GIO worker-thread LeakSanitizer report in this host runtime; the provider parser remains sanitizer-tested");
+        return;
+    }
+    GVariant *initial = call_method(fixture, "GetVersion",
+                                   g_variant_new("()"), NULL);
+    g_assert_nonnull(initial);
+    g_variant_unref(initial);
+    mc_service_unregister(fixture->service);
+    fixture->service = NULL;
+    guint provider_registration = 0U;
+    GDBusNodeInfo *provider_node = NULL;
+    start_switcheroo_mock(fixture->connection, &provider_registration,
+                          &provider_node);
+
+    const struct mc_service_options options = {
+        .platform_snapshot_max_age_us = 2 * G_USEC_PER_SEC,
+        .platform_refresh_interval_ms = 100U
+    };
+    GError *error = NULL;
+    fixture->service = mc_service_register_with_options(fixture->connection,
+        &fixture->roots, &options, &error);
+    g_assert_no_error(error);
+    g_assert_nonnull(fixture->service);
+
+    gboolean found = FALSE;
+    gint64 deadline = g_get_monotonic_time() + 3 * G_USEC_PER_SEC;
+    while (!found && g_get_monotonic_time() < deadline) {
+        GVariant *reply = call_method(fixture, "GetGraphicsDevices",
+                                      g_variant_new("()"), &error);
+        g_assert_no_error(error);
+        g_assert_nonnull(reply);
+        found = graphics_reply_has_switcheroo(reply);
+        g_variant_unref(reply);
+        if (!found) g_usleep(10000U);
+    }
+    g_assert_true(found);
+
+    GVariant *reply = call_method(fixture, "GetCapabilities",
+                                  g_variant_new("()"), &error);
+    g_assert_no_error(error);
+    GVariant *capabilities = g_variant_get_child_value(reply, 0U);
+    gboolean launch_capability = FALSE;
+    GVariantIter iter;
+    const gchar *capability = NULL;
+    g_variant_iter_init(&iter, capabilities);
+    while (g_variant_iter_next(&iter, "&s", &capability))
+        if (g_strcmp0(capability, "graphics.switcheroo-launch-metadata") == 0)
+            launch_capability = TRUE;
+    g_assert_true(launch_capability);
+    g_variant_unref(capabilities);
+    g_variant_unref(reply);
+
+    stop_switcheroo_mock(fixture->connection, provider_registration,
+                         provider_node);
+    gint64 stale_deadline = g_get_monotonic_time() +
+                            2200 * G_TIME_SPAN_MILLISECOND;
+    while (g_get_monotonic_time() < stale_deadline) {
+        while (g_main_context_iteration(g_main_context_default(), FALSE)) {}
+        g_usleep(10000U);
+    }
+    reply = call_method(fixture, "GetGraphicsDevices", g_variant_new("()"),
+                        &error);
+    g_assert_no_error(error);
+    g_assert_true(graphics_reply_has_stale_switcheroo(reply));
+    g_variant_unref(reply);
+    reply = call_method(fixture, "GetCapabilities", g_variant_new("()"),
+                        &error);
+    g_assert_no_error(error);
+    capabilities = g_variant_get_child_value(reply, 0U);
+    launch_capability = FALSE;
+    g_variant_iter_init(&iter, capabilities);
+    while (g_variant_iter_next(&iter, "&s", &capability))
+        if (g_strcmp0(capability, "graphics.switcheroo-launch-metadata") == 0)
+            launch_capability = TRUE;
+    g_assert_false(launch_capability);
+    g_variant_unref(capabilities);
+    g_variant_unref(reply);
+
+    start_switcheroo_mock(fixture->connection, &provider_registration,
+                          &provider_node);
+    found = FALSE;
+    deadline = g_get_monotonic_time() + 3 * G_USEC_PER_SEC;
+    while (!found && g_get_monotonic_time() < deadline) {
+        reply = call_method(fixture, "GetGraphicsDevices",
+                            g_variant_new("()"), &error);
+        g_assert_no_error(error);
+        found = graphics_reply_has_switcheroo(reply);
+        g_variant_unref(reply);
+        if (!found) g_usleep(10000U);
+    }
+    g_assert_true(found);
+
+    mc_service_unregister(fixture->service);
+    fixture->service = NULL;
+    stop_switcheroo_mock(fixture->connection, provider_registration,
+                         provider_node);
+    g_assert_true(g_dbus_connection_flush_sync(fixture->connection, NULL,
+                                               &error));
+    g_assert_no_error(error);
+    for (guint i = 0; i < 10U; i++) {
+        while (g_main_context_iteration(g_main_context_default(), FALSE)) {}
+        g_usleep(10000U);
+    }
+}
+
+static void test_switcheroo_parsing(void)
+{
+    const gchar *environment[] = {"DRI_PRIME", "pci-0000_01_00_0"};
+    GVariant *raw = switcheroo_properties(1U, environment,
+                                          G_N_ELEMENTS(environment));
+    GError *error = NULL;
+    GVariant *devices = mc_switcheroo_devices(raw, &error);
+    g_assert_no_error(error);
+    g_assert_nonnull(devices);
+    g_assert_true(g_variant_is_of_type(devices,
+                                      G_VARIANT_TYPE("a(sa{sv})")));
+    g_assert_cmpuint(g_variant_n_children(devices), ==, 1U);
+    const gchar *id = NULL;
+    GVariant *properties = NULL;
+    g_variant_get_child(devices, 0, "(&s@a{sv})", &id, &properties);
+    g_assert_cmpstr(id, ==, "switcheroo:0");
+    const gchar *name = NULL;
+    const gchar *provider = NULL;
+    gboolean is_default = TRUE;
+    g_assert_true(g_variant_lookup(properties, "gpu-name", "&s", &name));
+    g_assert_cmpstr(name, ==, "Synthetic Discrete GPU");
+    g_assert_true(g_variant_lookup(properties, "provider", "&s", &provider));
+    g_assert_cmpstr(provider, ==, "switcheroo-control");
+    g_assert_true(g_variant_lookup(properties, "is-default", "b", &is_default));
+    g_assert_false(is_default);
+    GVariant *pairs = g_variant_lookup_value(properties, "launch-environment",
+                                               G_VARIANT_TYPE("a(ss)"));
+    g_assert_nonnull(pairs);
+    const gchar *key = NULL, *value = NULL;
+    g_variant_get_child(pairs, 0, "(&s&s)", &key, &value);
+    g_assert_cmpstr(key, ==, "DRI_PRIME");
+    g_assert_cmpstr(value, ==, "pci-0000_01_00_0");
+    g_variant_unref(pairs);
+    g_variant_unref(properties);
+    g_variant_unref(devices);
+    g_variant_unref(raw);
+
+    raw = switcheroo_properties(2U, environment,
+                                G_N_ELEMENTS(environment));
+    devices = mc_switcheroo_devices(raw, &error);
+    g_assert_null(devices);
+    g_assert_error(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA);
+    g_clear_error(&error);
+    g_variant_unref(raw);
+
+    const gchar *odd_environment[] = {"DRI_PRIME"};
+    raw = switcheroo_properties(1U, odd_environment,
+                                G_N_ELEMENTS(odd_environment));
+    devices = mc_switcheroo_devices(raw, &error);
+    g_assert_null(devices);
+    g_assert_error(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA);
+    g_clear_error(&error);
+    g_variant_unref(raw);
 }
 
 static void test_duplicate_object_registration(struct test_fixture *fixture,
@@ -553,6 +898,10 @@ int main(int argc, char **argv)
         setup_fixture, test_graphics_runtime_safety, teardown_fixture);
     g_test_add("/dbus/malformed-unsupported", struct test_fixture, NULL,
         setup_fixture, test_malformed_and_unsupported_calls, teardown_fixture);
+    g_test_add_func("/providers/switcheroo-bounds",
+                    test_switcheroo_parsing);
+    g_test_add("/providers/switcheroo-dbus", struct test_fixture, NULL,
+        setup_fixture, test_switcheroo_dbus_provider, teardown_fixture);
     g_test_add("/dbus/duplicate-object", struct test_fixture, NULL,
         setup_fixture, test_duplicate_object_registration, teardown_fixture);
     g_test_add("/platform/missing-data", struct test_fixture, NULL,
