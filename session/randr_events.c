@@ -7,10 +7,13 @@
 #include <stdlib.h>
 #include <string.h>
 
+#define MC_RANDR_EVENTS_PER_DISPATCH 64U
+
 struct _McSessionRandrEvents {
     xcb_connection_t *connection;
     GMainContext *context;
     GSource *source;
+    GSource *dispatch_source;
     guint8 first_event;
     McSessionRandrChangedFunc changed;
     gpointer user_data;
@@ -24,25 +27,57 @@ gboolean mc_session_randr_event_is_change(guint8 response_type,
     return event_type == first_event || event_type == first_event + 1U;
 }
 
-static gboolean event_source_ready(gint fd, GIOCondition condition,
-                                    gpointer data)
+static gboolean dispatch_events(McSessionRandrEvents *events)
 {
-    McSessionRandrEvents *events = data;
-    if (condition & (G_IO_ERR | G_IO_HUP | G_IO_NVAL)) {
-        return G_SOURCE_REMOVE;
-    }
     gboolean changed = FALSE;
     xcb_generic_event_t *event = NULL;
-    while ((event = xcb_poll_for_event(events->connection)) != NULL) {
+    guint dispatched = 0;
+    while (dispatched < MC_RANDR_EVENTS_PER_DISPATCH &&
+           (event = xcb_poll_for_event(events->connection)) != NULL) {
+        dispatched++;
         if (mc_session_randr_event_is_change(event->response_type,
                                              events->first_event))
             changed = TRUE;
         free(event);
     }
-    if (xcb_connection_has_error(events->connection)) {
+    if (changed) events->changed(events->user_data);
+    return dispatched == MC_RANDR_EVENTS_PER_DISPATCH;
+}
+
+static gboolean dispatch_idle(gpointer data)
+{
+    McSessionRandrEvents *events = data;
+    gboolean more = dispatch_events(events);
+    if (xcb_connection_has_error(events->connection)) more = FALSE;
+    if (!more) {
+        GSource *source = events->dispatch_source;
+        events->dispatch_source = NULL;
+        g_source_unref(source);
         return G_SOURCE_REMOVE;
     }
-    if (changed) events->changed(events->user_data);
+    return G_SOURCE_CONTINUE;
+}
+
+static gboolean event_source_ready(gint fd, GIOCondition condition,
+                                   gpointer data)
+{
+    McSessionRandrEvents *events = data;
+    if (condition & (G_IO_ERR | G_IO_HUP | G_IO_NVAL))
+        return G_SOURCE_REMOVE;
+    gboolean more = dispatch_events(events);
+    if (xcb_connection_has_error(events->connection))
+        return G_SOURCE_REMOVE;
+    if (more && !events->dispatch_source) {
+        events->dispatch_source = g_idle_source_new();
+        if (!events->dispatch_source) return G_SOURCE_REMOVE;
+        g_source_set_callback(events->dispatch_source, dispatch_idle, events,
+                              NULL);
+        if (g_source_attach(events->dispatch_source, events->context) == 0U) {
+            g_source_unref(events->dispatch_source);
+            events->dispatch_source = NULL;
+            return G_SOURCE_REMOVE;
+        }
+    }
     (void)fd;
     return G_SOURCE_CONTINUE;
 }
@@ -99,14 +134,20 @@ McSessionRandrEvents *mc_session_randr_events_new(const gchar *display_name,
     uint16_t mask = XCB_RANDR_NOTIFY_MASK_SCREEN_CHANGE |
         XCB_RANDR_NOTIFY_MASK_CRTC_CHANGE |
         XCB_RANDR_NOTIFY_MASK_OUTPUT_CHANGE |
-        XCB_RANDR_NOTIFY_MASK_OUTPUT_PROPERTY;
-    xcb_randr_select_input(connection, screens.data->root, mask);
-    if (xcb_flush(connection) <= 0 || xcb_connection_has_error(connection)) {
+        XCB_RANDR_NOTIFY_MASK_OUTPUT_PROPERTY |
+        XCB_RANDR_NOTIFY_MASK_RESOURCE_CHANGE;
+    xcb_void_cookie_t select_cookie = xcb_randr_select_input_checked(
+        connection, screens.data->root, mask);
+    xcb_generic_error_t *select_error = xcb_request_check(connection,
+                                                           select_cookie);
+    if (select_error || xcb_connection_has_error(connection)) {
+        free(select_error);
         xcb_disconnect(connection);
         g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_FAILED,
                             "Unable to subscribe to RandR changes");
         return NULL;
     }
+    free(select_error);
     McSessionRandrEvents *events = g_try_new0(McSessionRandrEvents, 1);
     if (!events) {
         xcb_disconnect(connection);
@@ -123,6 +164,8 @@ McSessionRandrEvents *mc_session_randr_events_new(const gchar *display_name,
     events->destroy = destroy;
     events->source = g_unix_fd_source_new(xcb_get_file_descriptor(connection),
                                           G_IO_IN | G_IO_ERR | G_IO_HUP);
+    /* Keep event storms from outranking the session service's normal work. */
+    g_source_set_priority(events->source, G_PRIORITY_DEFAULT_IDLE);
     g_source_set_callback(events->source, G_SOURCE_FUNC(event_source_ready),
                           events, NULL);
     if (g_source_attach(events->source, events->context) == 0U) {
@@ -144,6 +187,10 @@ void mc_session_randr_events_free(McSessionRandrEvents *events)
     if (events->source) {
         g_source_destroy(events->source);
         g_source_unref(events->source);
+    }
+    if (events->dispatch_source) {
+        g_source_destroy(events->dispatch_source);
+        g_source_unref(events->dispatch_source);
     }
     if (events->destroy) events->destroy(events->user_data);
     if (events->connection) xcb_disconnect(events->connection);

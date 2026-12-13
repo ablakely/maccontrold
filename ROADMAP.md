@@ -1,5 +1,13 @@
 # maccontrold roadmap
 
+## Current checkpoint — bounded RandR event delivery
+
+- The XCB watcher now requests screen, CRTC, output, output-property and RandR resource-change notifications using a checked subscription request. Errors during subscription are reported before the source is attached.
+- Event dispatch is capped at 64 events per callback. Remainder processing uses idle sources, and the file-descriptor source runs at `G_PRIORITY_DEFAULT_IDLE` so a continuous event stream does not outrank service work. One changed callback is emitted per batch; the caller still needs to debounce refreshes and run probes outside the main context.
+- Private Xvfb generated 200 synthetic output-property changes. The watcher delivered multiple batches, and a 1 ms main-loop timer remained responsive. The event storm test passed normal, ASan/UBSan, and GCC analyzer builds. The full 17-test Meson suite and the XRandR/XSETTINGS probe matrix also pass in all three variants.
+- The watcher remains a standalone build target and is not yet connected to the session daemon. Xvfb tests do not establish behavior on a live desktop or under compositor-specific event volume.
+- Next: connect watcher invalidations to the existing refresh coalescer and cancellable worker lifecycle, with synthetic disconnect/reconnect coverage; retain independent failure handling from display-query work.
+
 ## Current checkpoint — global XSETTINGS discovery
 
 - The read-only per-session display probe now retrieves the current screen's `_XSETTINGS_SETTINGS` property via its `_XSETTINGS_S<N>` selection owner. It adds `gtk-window-scaling-factor` and `xsettings-xft-dpi` only when valid integer records are available. Xft DPI is decoded from the documented 1024-units-per-DPI encoding; these are session-global settings, not per-monitor scale or effective application behavior.

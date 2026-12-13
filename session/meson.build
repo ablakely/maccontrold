@@ -105,6 +105,7 @@ test_session_display_pipeline = executable(
 test('session display cache pipeline', test_session_display_pipeline,
   timeout: 20)
 
+xrandr_dep = dependency('xrandr', required: false)
 xcb_randr_dep = dependency('xcb-randr', required: false)
 if xcb_randr_dep.found()
   xcb_dep = dependency('xcb', required: true)
@@ -117,9 +118,18 @@ if xcb_randr_dep.found()
     link_with: session_randr_events_lib,
     dependencies: [glib_dep, gio_dep, gio_unix_dep, xcb_dep, xcb_randr_dep])
   test('session RandR event classification', test_randr_events, timeout: 10)
+  if xrandr_dep.found()
+    x11_dep = dependency('x11', required: true)
+    test_randr_events_xvfb = executable(
+      'test-maccontrold-session-randr-events-xvfb',
+      '../tests/test_randr_event_xvfb.c',
+      include_directories: include_directories('.'),
+      link_with: session_randr_events_lib,
+      dependencies: [glib_dep, xcb_dep, xcb_randr_dep, xrandr_dep, x11_dep],
+      build_by_default: true)
+  endif
 endif
 
-xrandr_dep = dependency('xrandr', required: false)
 if xrandr_dep.found()
   x11_dep = dependency('x11', required: true)
   session_xrandr_lib = static_library('maccontrold-session-xrandr',
