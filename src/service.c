@@ -25,6 +25,8 @@ struct mc_service {
     GVariant *upower_snapshot;
     gint64 upower_observed_monotonic_us;
     gboolean upower_pending;
+    GVariant *display_snapshot;
+    gint64 display_observed_monotonic_us;
     gboolean closing;
     gint64 snapshot_max_age_us;
 };
@@ -42,6 +44,7 @@ static void service_unref(struct mc_service *service)
     g_free(service->graphics_snapshot_data);
     g_free(service->switcheroo_snapshot_data);
     g_clear_pointer(&service->upower_snapshot, g_variant_unref);
+    g_clear_pointer(&service->display_snapshot, g_variant_unref);
     g_strfreev(service->capabilities);
     g_clear_pointer(&service->introspection, g_dbus_node_info_unref);
     g_clear_object(&service->provider_cancellable);
@@ -72,6 +75,9 @@ static const gchar introspection_xml[] =
     "   <arg name='devices' type='a(sa{sv})' direction='out'/>"
     "  </method>"
     "  <method name='GetPowerStatus'>"
+    "   <arg name='status' type='a{sv}' direction='out'/>"
+    "  </method>"
+    "  <method name='GetDisplayStatus'>"
     "   <arg name='status' type='a{sv}' direction='out'/>"
     "  </method>"
     " </interface>"
@@ -121,6 +127,9 @@ static void refresh_platform_snapshot(struct mc_service *service)
 {
     GVariant *properties = mc_platform_properties(&service->roots);
     GVariant *capability_variant = mc_platform_capabilities(&service->roots);
+    GVariant *display_capability_variant = NULL;
+    GVariant *display_variant = mc_display_status(&service->roots,
+                                                   &display_capability_variant);
     GVariant *drm_devices = g_variant_ref_sink(mc_graphics_devices(&service->roots));
     gboolean drm_present = g_variant_n_children(drm_devices) > 0U;
     GVariantBuilder graphics_builder;
@@ -182,8 +191,11 @@ static void refresh_platform_snapshot(struct mc_service *service)
     gsize graphics_capability_count = (drm_present ? 1U : 0U) +
                                       (switcheroo_present ? 1U : 0U);
     gsize extra_capability_count = upower_fresh ? 1U : 0U;
+    gsize display_capability_count =
+        g_variant_n_children(display_capability_variant);
     gchar **capabilities = g_try_new0(gchar *, capability_count +
-        graphics_capability_count + extra_capability_count + 1U);
+        graphics_capability_count + extra_capability_count +
+        display_capability_count + 1U);
     if (capabilities) {
         for (gsize i = 0; i < capability_count; i++) {
             GVariant *child = g_variant_get_child_value(capability_variant, i);
@@ -219,8 +231,22 @@ static void refresh_platform_snapshot(struct mc_service *service)
             g_strfreev(capabilities);
             capabilities = NULL;
         }
+        for (gsize i = 0; capabilities && i < display_capability_count; i++) {
+            GVariant *child = g_variant_get_child_value(
+                display_capability_variant, i);
+            capabilities[next_capability] =
+                g_strdup(g_variant_get_string(child, NULL));
+            g_variant_unref(child);
+            if (!capabilities[next_capability]) {
+                g_strfreev(capabilities);
+                capabilities = NULL;
+                break;
+            }
+            next_capability++;
+        }
     }
     g_variant_unref(capability_variant);
+    g_variant_unref(display_capability_variant);
     gint64 observed = g_get_monotonic_time();
     (void)mc_observation_update(service->platform_snapshot,
                                 properties, observed);
@@ -233,6 +259,11 @@ static void refresh_platform_snapshot(struct mc_service *service)
         service->graphics_snapshot_data = graphics_data;
         service->graphics_snapshot_length = graphics_length;
         service->drm_observed_monotonic_us = observed;
+    }
+    if (display_variant) {
+        g_clear_pointer(&service->display_snapshot, g_variant_unref);
+        service->display_snapshot = g_variant_ref_sink(display_variant);
+        service->display_observed_monotonic_us = observed;
     }
 }
 
@@ -543,6 +574,32 @@ static void method_call(GDBusConnection *connection, const gchar *sender,
             g_variant_new("(@a(sa{sv}))", g_variant_builder_end(&devices)));
     } else if (g_strcmp0(method_name, "GetPowerStatus") == 0) {
         return_power_status(service, invocation);
+    } else if (g_strcmp0(method_name, "GetDisplayStatus") == 0) {
+        gint64 now = g_get_monotonic_time();
+        gint64 age = service->display_observed_monotonic_us > 0 &&
+            now >= service->display_observed_monotonic_us
+            ? now - service->display_observed_monotonic_us : -1;
+        GVariantBuilder status;
+        g_variant_builder_init(&status, G_VARIANT_TYPE("a{sv}"));
+        if (service->display_snapshot) {
+            GVariantIter iter;
+            const gchar *key = NULL;
+            GVariant *value = NULL;
+            g_variant_iter_init(&iter, service->display_snapshot);
+            while (g_variant_iter_next(&iter, "{&sv}", &key, &value)) {
+                g_variant_builder_add(&status, "{sv}", key, value);
+                g_variant_unref(value);
+            }
+        }
+        const gchar *state = age < 0 ? "unavailable"
+            : age <= service->snapshot_max_age_us ? "fresh" : "stale";
+        g_variant_builder_add(&status, "{sv}", "snapshot-state",
+                              g_variant_new_string(state));
+        if (age >= 0)
+            g_variant_builder_add(&status, "{sv}", "snapshot-age-usec",
+                                  g_variant_new_uint64((guint64)age));
+        g_dbus_method_invocation_return_value(invocation,
+            g_variant_new("(@a{sv})", g_variant_builder_end(&status)));
     } else {
         g_dbus_method_invocation_return_error(invocation, G_DBUS_ERROR,
             G_DBUS_ERROR_UNKNOWN_METHOD, "Unsupported method: %s", method_name);

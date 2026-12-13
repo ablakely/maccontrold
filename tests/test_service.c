@@ -98,6 +98,22 @@ static void teardown_fixture(struct test_fixture *fixture,
         g_build_filename(fixture->sysfs_root, "class/drm/card1/device/vendor", NULL),
         g_build_filename(fixture->sysfs_root, "class/drm/card1/device/device", NULL),
         g_build_filename(fixture->sysfs_root, "class/drm/card1/device/boot_vga", NULL),
+        g_build_filename(fixture->sysfs_root,
+            "class/backlight/intel_backlight/brightness", NULL),
+        g_build_filename(fixture->sysfs_root,
+            "class/backlight/intel_backlight/max_brightness", NULL),
+        g_build_filename(fixture->sysfs_root,
+            "class/backlight/bad/brightness", NULL),
+        g_build_filename(fixture->sysfs_root,
+            "class/backlight/bad/max_brightness", NULL),
+        g_build_filename(fixture->sysfs_root,
+            "class/backlight/zero/brightness", NULL),
+        g_build_filename(fixture->sysfs_root,
+            "class/backlight/zero/max_brightness", NULL),
+        g_build_filename(fixture->sysfs_root,
+            "class/leds/smc::kbd_backlight/brightness", NULL),
+        g_build_filename(fixture->sysfs_root,
+            "class/leds/smc::kbd_backlight/max_brightness", NULL),
         g_strdup(fixture->os_release)
     };
     for (guint i = 0; i < G_N_ELEMENTS(paths); i++) {
@@ -472,6 +488,96 @@ static void test_graphics_runtime_safety(struct test_fixture *fixture,
         if (g_strcmp0(id, "graphics.drm-enumeration") == 0)
             graphics_capability = TRUE;
     g_assert_true(graphics_capability);
+    g_variant_unref(capabilities);
+    g_variant_unref(reply);
+}
+
+static void test_display_backlight_observations(
+    struct test_fixture *fixture, gconstpointer data)
+{
+    (void)data;
+    mc_service_unregister(fixture->service);
+    fixture->service = NULL;
+    write_fixture_file(fixture->sysfs_root,
+        "class/backlight/intel_backlight/brightness", "50\n");
+    write_fixture_file(fixture->sysfs_root,
+        "class/backlight/intel_backlight/max_brightness", "100\n");
+    write_fixture_file(fixture->sysfs_root,
+        "class/backlight/bad/brightness", "101\n");
+    write_fixture_file(fixture->sysfs_root,
+        "class/backlight/bad/max_brightness", "100\n");
+    write_fixture_file(fixture->sysfs_root,
+        "class/backlight/zero/brightness", "0\n");
+    write_fixture_file(fixture->sysfs_root,
+        "class/backlight/zero/max_brightness", "0\n");
+    write_fixture_file(fixture->sysfs_root,
+        "class/leds/smc::kbd_backlight/brightness", "2\n");
+    write_fixture_file(fixture->sysfs_root,
+        "class/leds/smc::kbd_backlight/max_brightness", "8\n");
+    const struct mc_service_options options = {
+        .platform_snapshot_max_age_us = 2 * G_USEC_PER_SEC,
+        .platform_refresh_interval_ms = 100U
+    };
+    GError *error = NULL;
+    fixture->service = mc_service_register_with_options(fixture->connection,
+        &fixture->roots, &options, &error);
+    g_assert_no_error(error);
+    g_assert_nonnull(fixture->service);
+
+    GVariant *reply = call_method(fixture, "GetDisplayStatus",
+                                  g_variant_new("()"), &error);
+    g_assert_no_error(error);
+    GVariant *status = g_variant_get_child_value(reply, 0U);
+    const gchar *snapshot_state = NULL;
+    g_assert_true(g_variant_lookup(status, "snapshot-state", "&s",
+                                   &snapshot_state));
+    g_assert_cmpstr(snapshot_state, ==, "fresh");
+    GVariant *backlights = g_variant_lookup_value(status, "backlights",
+                                                   G_VARIANT_TYPE("a(sa{sv})"));
+    GVariant *keyboards = g_variant_lookup_value(status, "keyboard-backlights",
+                                                  G_VARIANT_TYPE("a(sa{sv})"));
+    g_assert_nonnull(backlights);
+    g_assert_nonnull(keyboards);
+    g_assert_cmpuint(g_variant_n_children(backlights), ==, 1U);
+    g_assert_cmpuint(g_variant_n_children(keyboards), ==, 1U);
+    const gchar *id = NULL;
+    GVariant *properties = NULL;
+    g_variant_get_child(backlights, 0U, "(&s@a{sv})", &id, &properties);
+    g_assert_cmpstr(id, ==, "backlight:intel_backlight");
+    guint64 current = 0U, maximum = 0U;
+    gdouble percentage = 0.0;
+    g_assert_true(g_variant_lookup(properties, "current", "t", &current));
+    g_assert_true(g_variant_lookup(properties, "maximum", "t", &maximum));
+    g_assert_true(g_variant_lookup(properties, "percentage", "d",
+                                   &percentage));
+    g_assert_cmpuint(current, ==, 50U);
+    g_assert_cmpuint(maximum, ==, 100U);
+    g_assert_cmpfloat(percentage, ==, 50.0);
+    g_variant_unref(properties);
+    g_variant_get_child(keyboards, 0U, "(&s@a{sv})", &id, &properties);
+    g_assert_cmpstr(id, ==, "keyboard-backlight:smc::kbd_backlight");
+    g_variant_unref(properties);
+    g_variant_unref(backlights);
+    g_variant_unref(keyboards);
+    g_variant_unref(status);
+    g_variant_unref(reply);
+
+    reply = call_method(fixture, "GetCapabilities", g_variant_new("()"),
+                        &error);
+    g_assert_no_error(error);
+    GVariant *capabilities = g_variant_get_child_value(reply, 0U);
+    gboolean has_backlight = FALSE, has_keyboard = FALSE;
+    GVariantIter iter;
+    const gchar *capability = NULL;
+    g_variant_iter_init(&iter, capabilities);
+    while (g_variant_iter_next(&iter, "&s", &capability)) {
+        if (g_strcmp0(capability, "display.backlight-read") == 0)
+            has_backlight = TRUE;
+        if (g_strcmp0(capability, "display.keyboard-backlight-read") == 0)
+            has_keyboard = TRUE;
+    }
+    g_assert_true(has_backlight);
+    g_assert_true(has_keyboard);
     g_variant_unref(capabilities);
     g_variant_unref(reply);
 }
@@ -1187,6 +1293,9 @@ int main(int argc, char **argv)
         teardown_fixture);
     g_test_add("/dbus/graphics-runtime-safe", struct test_fixture, NULL,
         setup_fixture, test_graphics_runtime_safety, teardown_fixture);
+    g_test_add("/dbus/display-backlight-observations", struct test_fixture,
+        NULL, setup_fixture, test_display_backlight_observations,
+        teardown_fixture);
     g_test_add("/dbus/malformed-unsupported", struct test_fixture, NULL,
         setup_fixture, test_malformed_and_unsupported_calls, teardown_fixture);
     g_test_add_func("/providers/switcheroo-bounds",

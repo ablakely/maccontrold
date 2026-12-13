@@ -45,6 +45,8 @@ GVariant *mc_graphics_devices(const struct mc_platform_roots *roots);
 GVariant *mc_switcheroo_devices(GVariant *properties, GError **error);
 GVariant *mc_upower_status(GVariant *upower_properties,
                            GVariant *device_properties, GError **error);
+GVariant *mc_display_status(const struct mc_platform_roots *roots,
+                            GVariant **capabilities);
 
 struct mc_service *mc_service_register(GDBusConnection *connection,
     const struct mc_platform_roots *roots, GError **error);

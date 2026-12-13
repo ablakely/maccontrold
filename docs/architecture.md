@@ -17,6 +17,9 @@ Follow the existing MacControl integration contract:
 - `GetPlatform() -> (a{sv})`: typed platform inventory plus `snapshot-state` and monotonic `snapshot-age-usec` freshness metadata.
 - `GetGraphicsDevices() -> (a(sa{sv}))`: stable-per-boot IDs and typed observed properties.
 - `GetPowerStatus() -> (a{sv})`: provider availability, observation freshness and power/battery/CPU data.
+- `GetDisplayStatus() -> (a{sv})`: cached read-only backlight and keyboard-backlight observations.
+
+Display status reads only standard kernel sysfs attributes. Backlight values are reported as raw current/maximum levels and a derived percentage; the daemon does not write brightness. Keyboard LEDs are selected by the `kbd_backlight` name suffix. Each discovery scans at most 128 directory entries, accepts at most 16 valid devices per class, reads each numeric attribute within 64 bytes, and rejects malformed, negative, zero-maximum, or out-of-range readings. Capabilities `display.backlight-read` and `display.keyboard-backlight-read` appear only when valid devices are observed. Display status has the same monotonic freshness metadata as the other cached provider snapshots.
 
 The current UPower snapshot is optional and cached. It includes `OnBattery` and, when available from the standard `DisplayDevice`, battery presence, percentage, state, energy/rate and time estimates. Missing fields are omitted; unavailable values are never encoded as zero. `provider-state` is `unavailable`, `fresh` or `stale`, and `snapshot-age-usec` is monotonic age. The `power.upower-status` capability is advertised only while a provider snapshot is fresh. This is observation only; UPower charge-threshold capability and CPU/power-profile ownership remain unimplemented.
 

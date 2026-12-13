@@ -19,7 +19,7 @@
 - [x] Query switcheroo-control devices with bounded asynchronous calls and keep its observations distinct from DRM identity, without waking suspended GPUs.
 - [x] Expose fresh per-process PRIME launch metadata as capability-discovered observations; distinguish that metadata from observed GPU state and desired policy.
 - [x] Read bounded UPower battery/AC observations from its documented read-only D-Bus properties; charge thresholds and CPU/power profile telemetry remain separate work.
-- [ ] Read backlight and keyboard brightness capabilities.
+- [x] Read backlight and keyboard-backlight capability/brightness observations from standard kernel sysfs, with bounds and stale-aware D-Bus output.
 - [x] Verify provider absence independently: startup and provider loss do not require macfand, UPower, or switcheroo-control; stale readings are kept distinct from fresh capability advertisements.
 
 ## Phase 3 — Display management (early functional priority)
@@ -150,3 +150,14 @@ Read-only C/GLib/GIO service foundation exists on `codex/read-only-service-found
 - During test development, gdb exposed a double unref in the test's own reply handling; the fixture was corrected and rerun. No product refcount finding remains in the normal suite.
 - No host UPower service, battery control, charge threshold, physical GPU, system policy, or hardware mutation was used. The behavior is synthetic and does not qualify UPower availability or field support on a specific machine.
 - Next: qualify the staged system-bus service in a disposable service manager/bus, then implement independent standard backlight and power-profile observations.
+
+## Read-only brightness observations checkpoint (2026-12-13)
+
+- Added cached GetDisplayStatus with separate backlight and keyboard-backlight inventories from /sys/class/backlight and /sys/class/leds/*kbd_backlight. This service only reads; brightness writes remain unsupported.
+- Discovery is bounded to 128 directory entries and 16 valid devices per class. Device names, byte counts, integer syntax, current/max consistency and maximum values are validated. Missing or malformed controls are omitted instead of reported as zero.
+- Capability IDs are display.backlight-read and display.keyboard-backlight-read and appear only when a corresponding valid device is observed. Values include raw current/max and derived percentage; observations include monotonic snapshot freshness.
+- Synthetic fixtures cover one valid display backlight, one valid Apple-style keyboard backlight, current above maximum, and zero maximum. The D-Bus introspection XML and runtime method table are parity-tested.
+- Normal, ASan/UBSan and GCC -fanalyzer suites passed, including synthetic sysfs fixtures; the normal and analyzer runs also exercise private D-Bus API serialization. Offline systemd unit validation passed in /tmp/maccontrold-stage-system with temporary dbus.service/dbus.socket dependency stubs; systemd-analyze security reported exposure level 2.8 (OK).
+- tests/run-system-bus-smoke.sh passed on a disposable system-type bus. It loaded the shipped D-Bus policy, registered the manually started service, verified GetVersion and GetDisplayStatus, restarted the bus, verified daemon reconnection, and shut down cleanly. Systemd D-Bus activation remains unqualified because this host does not run a system service manager.
+- No host brightness was changed, no system package/unit was installed or started, and no physical display policy was modified.
+- Next: rerun sanitizer/analyzer qualification, validate the D-Bus system policy on a disposable bus, then add standard power-profile readback if an existing provider exposes it.

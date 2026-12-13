@@ -16,5 +16,8 @@
     <method name="GetPowerStatus">
       <arg name="status" type="a{sv}" direction="out"/>
     </method>
+    <method name="GetDisplayStatus">
+      <arg name="status" type="a{sv}" direction="out"/>
+    </method>
   </interface>
 </node>
