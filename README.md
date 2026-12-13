@@ -37,7 +37,7 @@ See [`docs/packaging.md`](docs/packaging.md) for the staged file contract and re
 
 The interface XML is in `data/org.maccontrol.Maccontrold1.xml`. No mutation methods are registered. This is a compatibility starting point, not a release-stable contract until provider types and error behavior receive further review.
 
-See [ROADMAP.md](ROADMAP.md), [architecture](docs/architecture.md), [integration contract](docs/maccontrol-integration.md) and [AGENTS.md](AGENTS.md).
+See [ROADMAP.md](ROADMAP.md), [architecture](docs/architecture.md), [integration contract](docs/maccontrol-integration.md), [MacApplet contract](docs/mac-applet-contract.md), [packaging contract](docs/packaging.md) and [AGENTS.md](AGENTS.md).
 
 ## Related projects
 

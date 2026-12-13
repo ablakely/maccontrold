@@ -46,7 +46,7 @@
 - [x] Integrate platform queries into the existing macctl prototype in macfand; preserve fan/sensor commands and JSON compatibility before installing a unified binary. Checkpoint `00d11e7` is on the macfand development branch; partial-provider coverage followed at `64e1c08`.
 - [x] Add a build-tree-only unprivileged read-only macctl integration prototype with schema-versioned JSON and a disposable system-bus smoke test. It is deliberately not installed, avoiding a second binary alongside the existing fan client.
 - [x] Integrate status/info/gpu/power/battery/display/keyboard/CPU/diagnostics namespaces incrementally into the macfand-owned client, with per-service availability and per-method errors.
-- [ ] Specify MacApplet pages, independent service health and read-only/unsupported states.
+- [x] Specify MacApplet pages, independent service health and read-only/unsupported states (`docs/mac-applet-contract.md`; specification only).
 - [ ] Coordinate MacOverview and MacConnect integration without mandatory dependencies.
 - [ ] Decide future macctl repository and package ownership explicitly.
 

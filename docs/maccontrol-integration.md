@@ -58,4 +58,4 @@ Keep kernel support in its independently maintained repository. Ordinary package
 
 ## Current implementation status
 
-This file specifies integration contracts and bootstrap plans; it does not claim the future clients or providers are implemented. maccontrold currently implements read-only cached platform inventory and runtime-aware DRM enumeration. macfand, mac-overview and mac-connect remain independently maintained. No cross-service mutation, mac-applet, or maccontrold macctl integration is implemented here.
+This file specifies integration contracts and bootstrap plans; it does not claim the future clients or providers are implemented. maccontrold currently implements read-only cached platform inventory, power observations, runtime-aware DRM enumeration and build-tree CLI methods. The existing macctl in macfand has a read-only maccontrold integration checkpoint on its development branch; it does not move CLI ownership into this repository. mac-applet and the session-display service remain specifications, while mac-overview and mac-connect remain independently maintained.
