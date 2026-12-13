@@ -6,7 +6,8 @@
 
 typedef struct _McXrandrSnapshot McXrandrSnapshot;
 
-McXrandrSnapshot *mc_xrandr_snapshot_new(Display *display, GError **error);
+McXrandrSnapshot *mc_xrandr_snapshot_new(Display *display, Window root,
+                                         GError **error);
 const McTopologyInput *mc_xrandr_snapshot_get_topology(
     const McXrandrSnapshot *snapshot);
 void mc_xrandr_snapshot_free(McXrandrSnapshot *snapshot);

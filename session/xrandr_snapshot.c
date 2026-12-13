@@ -335,7 +335,8 @@ static gboolean collect_crtc_fallback(McXrandrSnapshot *snapshot,
     return TRUE;
 }
 
-McXrandrSnapshot *mc_xrandr_snapshot_new(Display *display, GError **error)
+McXrandrSnapshot *mc_xrandr_snapshot_new(Display *display, Window root,
+                                         GError **error)
 {
     if (!display) {
         snapshot_error(error, "An X display connection is required");
@@ -347,7 +348,6 @@ McXrandrSnapshot *mc_xrandr_snapshot_new(Display *display, GError **error)
         snapshot_error(error, "RandR extension is unavailable");
         return NULL;
     }
-    Window root = RootWindow(display, DefaultScreen(display));
     XRRScreenResources *resources = XRRGetScreenResourcesCurrent(display, root);
     if (!resources) {
         snapshot_error(error, "RandR screen resources are unavailable");

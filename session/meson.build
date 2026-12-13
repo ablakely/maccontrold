@@ -22,10 +22,16 @@ test('session display topology validation', test_topology, timeout: 10)
 
 xrandr_dep = dependency('xrandr', required: false)
 if xrandr_dep.found()
-  static_library('maccontrold-session-xrandr',
+  session_xrandr_lib = static_library('maccontrold-session-xrandr',
     ['xrandr_snapshot.c'],
     include_directories: include_directories('.'),
     dependencies: [glib_dep, gio_dep, xrandr_dep],
     link_with: topology_lib,
     install: false)
+  test_xrandr = executable('test-maccontrold-session-xrandr',
+    'test_xrandr_snapshot.c',
+    include_directories: include_directories('.'),
+    link_with: [session_xrandr_lib, topology_lib],
+    dependencies: [glib_dep, gio_dep, xrandr_dep])
+  test('session RandR snapshot synthetic API', test_xrandr, timeout: 10)
 endif
