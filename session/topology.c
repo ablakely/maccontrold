@@ -1,0 +1,87 @@
+#include "topology.h"
+
+#include <math.h>
+#include <string.h>
+
+static gboolean fail(GError **error, const gchar *message)
+{
+    g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA, message);
+    return FALSE;
+}
+
+static gboolean valid_name(const gchar *name)
+{
+    if (!name || !name[0] || strlen(name) > MC_TOPOLOGY_NAME_MAX_BYTES ||
+        !g_utf8_validate(name, -1, NULL))
+        return FALSE;
+    for (const gchar *p = name; *p; p = g_utf8_next_char(p))
+        if (g_unichar_iscntrl(g_utf8_get_char(p))) return FALSE;
+    return TRUE;
+}
+
+static gboolean unique_names(const gchar *const *names, gsize count)
+{
+    for (gsize i = 0; i < count; i++)
+        for (gsize j = i + 1U; j < count; j++)
+            if (g_str_equal(names[i], names[j])) return FALSE;
+    return TRUE;
+}
+
+gdouble mc_topology_mode_rate_hz(const McTopologyMode *mode)
+{
+    if (!mode || !mode->dot_clock_hz || !mode->h_total || !mode->v_total)
+        return 0.0;
+    return (gdouble)mode->dot_clock_hz /
+           ((gdouble)mode->h_total * (gdouble)mode->v_total);
+}
+
+gboolean mc_topology_validate(const McTopologyInput *input, GError **error)
+{
+    if (!input || input->monitor_count > MC_TOPOLOGY_MAX_MONITORS ||
+        input->output_count > MC_TOPOLOGY_MAX_OUTPUTS ||
+        input->mode_count > MC_TOPOLOGY_MAX_OUTPUTS * MC_TOPOLOGY_MAX_MODES)
+        return fail(error, "Topology exceeds supported object bounds");
+    if ((input->monitor_count && !input->monitors) ||
+        (input->output_count && !input->outputs) ||
+        (input->mode_count && !input->modes))
+        return fail(error, "Topology array is missing");
+
+    const gchar *monitor_names[MC_TOPOLOGY_MAX_MONITORS];
+    for (gsize i = 0; i < input->monitor_count; i++) {
+        const McTopologyMonitor *m = &input->monitors[i];
+        if (!valid_name(m->name) || m->width > G_MAXINT || m->height > G_MAXINT ||
+            m->output_count > MC_TOPOLOGY_MAX_OUTPUTS ||
+            (m->active && (!m->width || !m->height || !m->output_count)))
+            return fail(error, "Monitor has invalid identity or geometry");
+        if ((gint64)m->x + m->width > G_MAXINT ||
+            (gint64)m->y + m->height > G_MAXINT ||
+            (gint64)m->x + m->width < G_MININT ||
+            (gint64)m->y + m->height < G_MININT)
+            return fail(error, "Monitor geometry overflows signed coordinates");
+        monitor_names[i] = m->name;
+    }
+    if (!unique_names(monitor_names, input->monitor_count))
+        return fail(error, "Monitor names are duplicated");
+
+    const gchar *output_names[MC_TOPOLOGY_MAX_OUTPUTS];
+    for (gsize i = 0; i < input->output_count; i++) {
+        const McTopologyOutput *o = &input->outputs[i];
+        if (!valid_name(o->name) || o->mode_count > MC_TOPOLOGY_MAX_MODES)
+            return fail(error, "Output has invalid identity or mode count");
+        output_names[i] = o->name;
+    }
+    if (!unique_names(output_names, input->output_count))
+        return fail(error, "Output names are duplicated");
+
+    for (gsize i = 0; i < input->mode_count; i++) {
+        const McTopologyMode *m = &input->modes[i];
+        if (!valid_name(m->name) || !m->width || !m->height ||
+            !m->dot_clock_hz || !m->h_total || !m->v_total ||
+            m->width > G_MAXINT || m->height > G_MAXINT)
+            return fail(error, "Mode has invalid dimensions or timing");
+        gdouble rate = mc_topology_mode_rate_hz(m);
+        if (!isfinite(rate) || rate < 1.0 || rate > 1000.0)
+            return fail(error, "Mode refresh rate is outside supported bounds");
+    }
+    return TRUE;
+}

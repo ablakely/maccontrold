@@ -1,0 +1,47 @@
+#ifndef MACCONTROLD_SESSION_TOPOLOGY_H
+#define MACCONTROLD_SESSION_TOPOLOGY_H
+
+#include <gio/gio.h>
+
+#define MC_TOPOLOGY_MAX_MONITORS 16U
+#define MC_TOPOLOGY_MAX_OUTPUTS 64U
+#define MC_TOPOLOGY_MAX_MODES 128U
+#define MC_TOPOLOGY_NAME_MAX_BYTES 128U
+
+typedef struct {
+    const gchar *name;
+    gint x;
+    gint y;
+    guint width;
+    guint height;
+    gboolean active;
+    guint output_count;
+} McTopologyMonitor;
+
+typedef struct {
+    const gchar *name;
+    guint mode_count;
+} McTopologyOutput;
+
+typedef struct {
+    const gchar *name;
+    guint width;
+    guint height;
+    guint64 dot_clock_hz;
+    guint h_total;
+    guint v_total;
+} McTopologyMode;
+
+typedef struct {
+    const McTopologyMonitor *monitors;
+    gsize monitor_count;
+    const McTopologyOutput *outputs;
+    gsize output_count;
+    const McTopologyMode *modes;
+    gsize mode_count;
+} McTopologyInput;
+
+gboolean mc_topology_validate(const McTopologyInput *input, GError **error);
+gdouble mc_topology_mode_rate_hz(const McTopologyMode *mode);
+
+#endif

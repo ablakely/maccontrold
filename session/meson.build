@@ -1,0 +1,21 @@
+session_identity_lib = static_library('maccontrold-session-identity',
+  ['session_identity.c'],
+  include_directories: include_directories('.'),
+  dependencies: [glib_dep, gio_dep],
+  install: false)
+
+test_session_identity = executable('test-maccontrold-session-identity',
+  'test_session_identity.c',
+  include_directories: include_directories('.'),
+  link_with: session_identity_lib,
+  dependencies: [glib_dep, gio_dep])
+test('session display identity encoding', test_session_identity,
+  timeout: 10)
+
+topology_lib = static_library('maccontrold-session-topology',
+  ['topology.c'], include_directories: include_directories('.'),
+  dependencies: [glib_dep, gio_dep])
+test_topology = executable('test-maccontrold-session-topology',
+  'test_topology.c', include_directories: include_directories('.'),
+  link_with: topology_lib, dependencies: [glib_dep, gio_dep])
+test('session display topology validation', test_topology, timeout: 10)

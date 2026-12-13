@@ -43,3 +43,5 @@ install_data('data/system/maccontrold.service',
 install_data('data/system/maccontrold.sysusers',
   install_dir: join_paths(get_option('libdir'), 'sysusers.d'),
   rename: 'maccontrold.conf')
+
+subdir('session')

@@ -52,10 +52,12 @@ This division allows MacApplet to show display topology without depending on i3 
 
 ## Qualification plan
 
-1. Add synthetic topology parsers for monitors, outputs, clones, providers, geometry, modes, rotation, and missing EDID; cover duplicate/overlong IDs, malformed rates, integer overflow, and all count bounds.
+1. [x] Add a dependency-light synthetic topology validator for monitor/output identity, geometry, mode timings, bounds, and missing EDID. It rejects duplicate/overlong IDs, malformed rates, integer overflow, and over-limit object counts. This validator does not query XRandR and does not yet model provider association, clone relations, or rotation/reflection.
 2. Use Xvfb with a disposable X server to test RandR extension/version fallback, topology changes, disconnect/reconnect, coalesced refresh, API bounds, and no display mutation.
 3. Test two synthetic session IDs for independent bus-name ownership, reject UID/session mismatch, and verify shutdown removes only that instance.
 4. Exercise i3 IPC as a separate non-privileged MacOverview provider; test workspaces on multiple outputs without changing the display service's topology model.
 5. Only after synthetic qualification, prepare a separately authorized live read-only comparison against the owner's current XRandR/i3 state. Do not change arrangement, scaling, transforms, modes, or Radeon power state during discovery.
 
 The XRandR 1.5 `GetMonitors` API is exposed by libXrandr through `XRRGetMonitors`; its result is not the same data model as connectors/outputs. See the [libXrandr header contract](https://codebrowser.dev/gtk/include/X11/extensions/Xrandr.h.html) and [xrandr(1) RandR 1.5 options](https://manpages.debian.org/bookworm/x11-xserver-utils/xrandr.1.en.html). For i3, the official [IPC specification](https://i3wm.org/docs/ipc.html) documents workspace/output replies and event subscriptions.
+
+The current `session/topology.c` module validates provider-supplied synthetic records only. It intentionally has no X11 or libXrandr dependency and is not linked into the privileged system daemon. Unit tests cover negative coordinates, absent mode/EDID data, duplicate and overlong identifiers, count limits, coordinate overflow, malformed timings, and refresh-rate bounds. Xvfb and live session-provider qualification remain outstanding.
