@@ -197,6 +197,23 @@ if xrandr_dep.found()
       dependencies: session_executable_deps,
       c_args: session_executable_args, install: false,
       build_by_default: true)
+    session_main_test_args = ['-DMC_SESSION_DISPLAY_PROBE_PATH="' +
+      session_display_probe.full_path() + '"']
+    if xcb_randr_dep.found()
+      session_main_test_args += ['-DMC_SESSION_HAVE_RANDR_WATCHER=1']
+    endif
+    session_main_test = executable('test-maccontrold-session-main',
+      ['session_main.c', 'test_logind_shim.c'],
+      include_directories: include_directories('.'),
+      link_with: session_executable_links,
+      dependencies: session_executable_deps,
+      c_args: session_main_test_args, install: false, build_by_default: true)
+    test_session_main = executable('test-maccontrold-session-main-lifecycle',
+      'test_session_main.c', dependencies: [glib_dep, gio_dep],
+      c_args: ['-DMC_SESSION_MAIN_PATH="' + session_main_test.full_path() +
+               '"'])
+    test('session executable identity and lifecycle', test_session_main,
+      timeout: 15)
   endif
   test_probe_child = executable('test-maccontrold-session-probe-child',
     'test_session_probe_child.c', dependencies: [glib_dep])
