@@ -8,7 +8,7 @@
 | maccontrold | Platform inventory and qualified graphics, power, battery and device policy | System service at `org.maccontrol.Maccontrold1`; capability discovery and typed observations precede any future mutation. |
 | macctl | Unprivileged command line and cross-service status composition | Talks to each service independently; presents partial availability and schema-versioned JSON. |
 | mac-applet | GTK preferences and status UI | Separate user application; uses owner service APIs and never writes privileged files directly. |
-| mac-overview | i3 workspace overview and X11 previews | Separate unprivileged session application; i3 IPC for layout and XComposite/XDamage only through cooperating preview sources. |
+| mac-overview | i3 workspace overview and X11 previews | Separate unprivileged session application; i3 IPC for layout and XComposite/XDamage only through cooperating preview sources. It does not depend on maccontrold's RandR provider. |
 | linux-crackbook | Optional Apple-specific kernel compatibility | Separate kernel project. No ordinary MacControl component may require it. |
 | mac-connect | Device connectivity and logical/remote display transport | Remains separate; maccontrold may report exposed display capabilities without owning its transport. |
 
@@ -54,6 +54,8 @@ Create as a separate GTK project when repository bootstrap is authorized. Start 
 ### mac-overview
 
 Keep as a separate optional Xorg/i3 application. Use i3 IPC for layout and navigation, XComposite for visible client pixels, XDamage for updates, and copied images for hidden-workspace cache. Hidden windows cannot be promised live previews; absent captures use cached snapshots, app icons or placeholders. Avoid taking over Picom redirection, changing i3's tiling hierarchy or requiring Radeon. Touchégg can trigger overview entry/exit, but it does not expose compositor-grade per-frame touch positions for finger-follow transitions. Measure render frame times, missed 16.67 ms deadlines, input latency and idle CPU/memory at 2880x1800 on the Intel display GPU before any 60 Hz claim.
+
+The reviewed MacOverview development branch (`codex/visible-preview-capture`, commit [`baa257a`](https://github.com/ablakely/mac-overview/commit/baa257a36be135a71881f24bfcb2c290f0f6342f)) implements i3 workspace/tree queries and optional visible-client previews through Picom's named pixmaps. Its workspace/output state remains sourced from i3 IPC; it does not consume or duplicate maccontrold's RandR topology API. This is a source review only; no checkout, build, or user-session test was performed here.
 
 ### linux-crackbook and package repositories
 
