@@ -1,8 +1,8 @@
 #!/bin/sh
 set -eu
 
-if [ "$#" -ne 1 ]; then
-    echo "usage: $0 /path/to/maccontrold-session-display-probe" >&2
+if [ "$#" -lt 1 ] || [ "$#" -gt 2 ]; then
+    echo "usage: $0 /path/to/maccontrold-session-display-probe [xsettings-validator]" >&2
     exit 2
 fi
 command -v Xvfb >/dev/null 2>&1 || {
@@ -10,7 +10,12 @@ command -v Xvfb >/dev/null 2>&1 || {
     exit 77
 }
 probe=$1
+settings_validator=${2:-}
 [ -x "$probe" ] || { echo "probe is not executable: $probe" >&2; exit 2; }
+if [ -n "$settings_validator" ] && [ ! -x "$settings_validator" ]; then
+    echo "XSETTINGS validator is not executable: $settings_validator" >&2
+    exit 2
+fi
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/maccontrold-xrandr.XXXXXX")
 pid=
 display_number=
@@ -80,6 +85,10 @@ payload_size=$(($(wc -c <"$tmp/topology.bin") - 4))
     exit 1
 }
 printf 'RandR-enabled Xvfb probe returned a %s-byte topology\n' "$frame_size"
+if [ -n "$settings_validator" ]; then
+    DISPLAY=":$display_number" "$settings_validator"
+    printf 'Real probe decoded synthetic GTK scale and Xft values from XSETTINGS\n'
+fi
 stop_server
 display_number=
 

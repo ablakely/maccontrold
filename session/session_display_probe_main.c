@@ -1,5 +1,6 @@
 #include "session_display_probe.h"
 #include "session_probe.h"
+#include "xsettings.h"
 
 #include <unistd.h>
 
@@ -13,6 +14,22 @@ int main(void)
     }
     GVariant *result = mc_session_display_probe_snapshot(display,
         DefaultRootWindow(display), &error);
+    if (result) {
+        McXsettingsObservations xsettings = {0};
+        if (mc_xsettings_read(display, DefaultScreen(display), &xsettings)) {
+            GVariantDict dictionary;
+            g_variant_dict_init(&dictionary, result);
+            if (xsettings.gtk_window_scale_available)
+                g_variant_dict_insert(&dictionary,
+                    "gtk-window-scaling-factor", "u",
+                    xsettings.gtk_window_scale);
+            if (xsettings.xft_dpi_available)
+                g_variant_dict_insert(&dictionary, "xsettings-xft-dpi", "d",
+                                      xsettings.xft_dpi);
+            g_variant_unref(result);
+            result = g_variant_ref_sink(g_variant_dict_end(&dictionary));
+        }
+    }
     XCloseDisplay(display);
     if (!result) {
         g_printerr("maccontrold-session-display-probe: %s\n",

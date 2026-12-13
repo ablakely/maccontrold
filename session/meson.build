@@ -123,7 +123,7 @@ xrandr_dep = dependency('xrandr', required: false)
 if xrandr_dep.found()
   x11_dep = dependency('x11', required: true)
   session_xrandr_lib = static_library('maccontrold-session-xrandr',
-    ['xrandr_snapshot.c'],
+    ['xrandr_snapshot.c', 'xsettings.c'],
     include_directories: include_directories('.'),
     dependencies: [glib_dep, gio_dep, xrandr_dep, x11_dep],
     link_with: topology_lib,
@@ -135,12 +135,27 @@ if xrandr_dep.found()
     dependencies: [glib_dep, gio_dep, xrandr_dep])
   test('session RandR snapshot synthetic API', test_xrandr, timeout: 10)
 
+  xsettings_lib = static_library('maccontrold-session-xsettings',
+    ['xsettings.c'], include_directories: include_directories('.'),
+    dependencies: [glib_dep, gio_dep], install: false)
+  test_xsettings = executable('test-maccontrold-session-xsettings',
+    'test_xsettings.c', include_directories: include_directories('.'),
+    link_with: xsettings_lib, dependencies: [glib_dep, gio_dep, x11_dep])
+  test('session XSETTINGS parser', test_xsettings, timeout: 10)
+
   session_display_probe = executable('maccontrold-session-display-probe',
     ['session_display_probe_main.c', 'session_display_probe.c'],
     include_directories: include_directories('.'),
     link_with: [session_xrandr_lib, topology_variant_lib, session_probe_lib],
     dependencies: [glib_dep, gio_dep, xrandr_dep, x11_dep], install: false,
     build_by_default: true)
+  test_xsettings_probe = executable('test-maccontrold-session-xsettings-probe',
+    '../tests/test_xsettings_probe.c',
+    include_directories: include_directories('.'),
+    link_with: session_xrandr_lib,
+    dependencies: [glib_dep, gio_dep, xrandr_dep, x11_dep],
+    c_args: ['-DMC_XSETTINGS_PROBE_PATH="' +
+      session_display_probe.full_path() + '"'], build_by_default: true)
   systemd_dep = dependency('libsystemd', required: false)
   if systemd_dep.found()
     session_executable_links = [session_display_pipeline_lib,

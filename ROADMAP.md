@@ -1,5 +1,14 @@
 # maccontrold roadmap
 
+## Current checkpoint — global XSETTINGS discovery
+
+- The read-only per-session display probe now retrieves the current screen's `_XSETTINGS_SETTINGS` property via its `_XSETTINGS_S<N>` selection owner. It adds `gtk-window-scaling-factor` and `xsettings-xft-dpi` only when valid integer records are available. Xft DPI is decoded from the documented 1024-units-per-DPI encoding; these are session-global settings, not per-monitor scale or effective application behavior.
+- The parser enforces a 1 MiB property bound, 4096 records, valid XSETTINGS byte order and names, integer ranges, duplicate rejection for observed settings, safe padding/length arithmetic, and exact property consumption. Xlib reads are protected against selection-owner replacement with a server grab and remain inside the separate probe process.
+- Synthetic tests cover both byte orders, multiple observations, unavailable DPI/no settings, invalid ranges, duplicate observations and truncation. A real Xvfb property-owner fixture verifies the published D-Bus variant fields through the actual probe executable; it also removes the selection owner and injects a truncated property, confirming both become omitted observations without failing topology discovery.
+- Normal, ASan/UBSan (LeakSanitizer enabled for Meson tests), and GCC analyzer builds and all 17 Meson tests pass. The five-case Xvfb probe matrix including property-owner decoding and in-flight server loss passes in all three build variants; `git diff --check` passes.
+- No host display, toolkit configuration, session bus/service, or hardware controls were accessed. The physical CrackBook DPI/toolkit configuration remains unqualified.
+- Next: investigate toolkit overrides and session-wide versus per-monitor scaling sources, then qualify the read-only API contract against an isolated user-bus session service. Keep settings observational; do not automatically alter scaling or X resources.
+
 ## Current checkpoint — XRandR probe qualification
 
 - Private Xvfb execution of the real display probe exposed two ABI edge cases missed by the stub fixtures: normal orientation can be reported with a zero/`RR_Rotate_0` mask, and virtual outputs may provide a current mode's dimensions without timing. Both now remain valid observations; mode refresh is explicitly marked unavailable and omitted instead of failing the whole topology or inventing a zero-Hz value.

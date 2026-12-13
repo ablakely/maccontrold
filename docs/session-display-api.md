@@ -104,6 +104,21 @@ session qualification.
 
 The topology dictionary also contains `provider-state` (`fresh`, `stale`, or `unavailable`) and monotonic `snapshot-age-usec`. If the X server or RandR extension is absent, the method returns a stable provider-unavailable error; it must not fabricate an empty topology that appears to mean no displays exist. RandR 1.5 monitor objects are used when available. Older servers report output/CRTC relationships without pretending they provide equivalent monitor-object semantics. Unknown fields are ignored by clients; new fields and capability IDs are additive within major 1.
 
+## Optional XSETTINGS observations
+
+The isolated XRandR helper additionally reads the screen's `_XSETTINGS_SETTINGS`
+property from the `_XSETTINGS_S<N>` selection owner. When present and valid,
+the topology dictionary may include `gtk-window-scaling-factor` (`u`) and
+`xsettings-xft-dpi` (`d`). These are global GTK/XSETTINGS observations, not
+per-monitor application scale or proof that every application honors them.
+`Xft/DPI` uses the XSETTINGS registry's 1024-units-per-DPI encoding. The parser
+supports both specified byte orders, validates the complete property, and is
+bounded to 1 MiB and 4096 records. Missing settings or an owner/property race
+are represented by omitted fields. The helper reads the property while holding
+a short X server grab; it remains isolated because Xlib connection failures
+terminate the probe process. See the [XSETTINGS protocol](https://specifications.freedesktop.org/xsettings/latest/) and
+[XSETTINGS registry](https://www.freedesktop.org/specifications/xsettings-registry/).
+
 ## Provider process boundary
 
 The X.Org Xlib documentation describes its I/O error handler as fatal when a
