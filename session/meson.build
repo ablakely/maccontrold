@@ -150,11 +150,6 @@ if xrandr_dep.found()
     session_executable_args = ['-DMC_SESSION_DISPLAY_PROBE_PATH="' +
       join_paths(get_option('prefix'), get_option('libexecdir'),
                  'maccontrold-session-display-probe') + '"']
-    if xcb_randr_dep.found()
-      session_executable_links += [session_randr_events_lib]
-      session_executable_deps += [xcb_dep, xcb_randr_dep]
-      session_executable_args += ['-DMC_HAVE_XCB_RANDR=1']
-    endif
     executable('maccontrold-session', 'session_main.c',
       include_directories: include_directories('.'),
       link_with: session_executable_links,

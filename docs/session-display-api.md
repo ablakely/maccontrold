@@ -126,25 +126,23 @@ helper. No live X server was opened. The probe executable itself still needs
 isolated Xvfb qualification for display connect, RandR absence, server loss and
 restart before deployment.
 
-An optional XCB RandR watcher uses a separate connection in the session process
-to subscribe to screen, CRTC, output and output-property changes. Its fd source
-only drains the event queue and invalidates the cache pipeline; it never reads
-topology or changes display state. XCB connection loss removes the event source
-without terminating the service, while a two-second polling fallback remains
-active. The session executable is built with this watcher only when
-`xcb-randr` is available. Synthetic tests cover event-type filtering, but the
-actual event subscription and server-restart behavior still need Xvfb. Watcher
-setup currently runs synchronously before the GLib loop and calls XCB extension
-and version reply helpers that can wait for the server; keep the executable
-build-only until setup is moved to a bounded asynchronous path. The XCB core
-API documents that `xcb_get_extension_data()` can block when the extension
-reply has not arrived ([XCB Core API](https://xcb.freedesktop.org/manual/group__XCB__Core__API.html)).
+An experimental XCB RandR watcher uses a separate connection and only drains
+the event queue to invalidate the cache pipeline; it never reads topology or
+changes display state. Its event classifier remains independently tested, but
+the watcher is not linked into the session executable: initialization calls
+XCB extension and version reply helpers that may wait for the server and must
+not block the D-Bus main context. The executable therefore relies on its bounded
+two-second polling pipeline until an asynchronous, cancellable watcher lifecycle
+is implemented and qualified. Actual event subscription and server-restart
+behavior still need Xvfb. The XCB core API documents that
+`xcb_get_extension_data()` can block when its extension reply has not arrived
+([XCB Core API](https://xcb.freedesktop.org/manual/group__XCB__Core__API.html)).
 
 ## Bounds and lifecycle
 
 - At most 16 RandR monitors, 64 outputs, 16 providers, and 128 modes per output are returned. Over-limit results fail explicitly instead of truncating silently.
 - Names, IDs, model strings, and connector labels are at most 128 UTF-8 bytes each; malformed or overlong server values are omitted with provider diagnostics.
-- Initial XRandR queries are bounded to two seconds. The build-only session process polls every two seconds through the debounce/worker pipeline and also invalidates on XCB RandR events when available. Observations are fresh for at most five seconds. Polling and event callbacks never query topology synchronously in the bus method path.
+- Initial XRandR queries are bounded to two seconds. The build-only session process polls every two seconds through the debounce/worker pipeline; XCB event invalidation is not yet integrated. Observations are fresh for at most five seconds. Poll callbacks never query topology synchronously in the bus method path.
 - Responses remain below 1 MiB and no deeper than 16 nested D-Bus containers. The daemon rejects malformed provider values and reports source error/age without returning stale data as fresh.
 - Disconnect or display-server shutdown marks the provider unavailable. Reconnection revalidates the X display and queries a new snapshot. Never reopen another session's display using credentials copied from a client.
 
