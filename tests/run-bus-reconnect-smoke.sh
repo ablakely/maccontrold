@@ -79,7 +79,30 @@ kill -0 "$daemon_pid" 2>/dev/null || {
 }
 start_bus
 wait_for_service
+stress_client() {
+    n=0
+    while [ "$n" -lt 25 ]; do
+        gdbus call --session --dest org.maccontrol.Maccontrold1 \
+            --object-path /org/maccontrol/Maccontrold1 \
+            --method org.maccontrol.Maccontrold1.GetPlatform >/dev/null
+        n=$((n + 1))
+    done
+}
+workers=
+worker=0
+while [ "$worker" -lt 8 ]; do
+    stress_client >"$tmp/traffic-$worker.log" 2>&1 &
+    workers="$workers $!"
+    worker=$((worker + 1))
+done
+for worker_pid in $workers; do
+    wait "$worker_pid" || {
+        echo "concurrent read-only D-Bus traffic failed" >&2
+        cat "$tmp"/traffic-*.log >&2
+        exit 1
+    }
+done
 kill -TERM "$daemon_pid"
 wait "$daemon_pid"
 daemon_pid=
-echo "startup retry, private bus loss, bounded reconnect, and read-only service recovery passed"
+echo "startup retry, private bus loss/reconnect, 200 concurrent read-only requests and recovery passed"

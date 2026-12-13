@@ -84,7 +84,7 @@ Initial read-only C/GLib/GIO service skeleton exists on `codex/read-only-service
 
 - The daemon now connects asynchronously, stays alive while the bus is unavailable, and retries with a capped 1/2/4/8/16/30 second backoff. A closed bus connection drops the registered object and name claim before reconnecting and registering a new connection.
 - A live name-owner conflict remains a fatal startup condition with exit status 1; ordinary SIGINT/SIGTERM exits cleanly.
-- `tests/run-bus-reconnect-smoke.sh` passed: daemon startup before bus availability, registration when a private bus appears, bus termination, continued daemon operation, bus restart at the same address, and API recovery.
+- `tests/run-bus-reconnect-smoke.sh` passed: daemon startup before bus availability, registration when a private bus appears, bus termination, continued daemon operation, bus restart at the same address, API recovery, and 200 concurrent cached status requests.
 - Existing session smoke still covers duplicate ownership and read-only method replies. Rebuilt normal, ASan/UBSan, and analyzer configurations; the full Meson test suite and both smoke scripts pass.
 - Remaining: provider-specific timeout tests once a bounded provider exists; system-bus/Polkit packaging; license decision; and typed hardware providers.
 
