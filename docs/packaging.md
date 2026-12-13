@@ -3,7 +3,8 @@
 ## Current staged payload
 
 Meson installs the system service artifacts under the configured standard
-prefix. With the default `/usr` prefix, the current payload is:
+prefix. The project defaults to `/usr` so a fresh package build cannot
+accidentally stage into `/usr/local`. The current payload is:
 
 - `/usr/bin/maccontrold`
 - `/usr/share/dbus-1/interfaces/org.maccontrol.Maccontrold1.xml`
