@@ -17,6 +17,7 @@ typedef struct {
     GDBusConnection *client;
     GDBusConnection *provider;
     guint registration;
+    guint set_calls;
     gchar *active;
     GMainLoop *provider_loop;
     GThread *provider_thread;
@@ -87,6 +88,7 @@ static void provider_method_call(GDBusConnection *connection,
             g_free(fixture->active);
             fixture->active = g_variant_dup_string(value, NULL);
         }
+        fixture->set_calls++;
         g_variant_unref(value);
         g_variant_unref(boxed);
         g_dbus_method_invocation_return_value(invocation,
@@ -235,12 +237,19 @@ static void test_supported_profile_sets_and_reads_back(Fixture *fixture,
 {
     (void)data;
     GError *error = NULL;
-    GVariant *observed = mc_power_profile_set(fixture->client, "performance",
+    GVariant *observed = mc_power_profile_set(fixture->client, "balanced",
                                                &error);
+    g_assert_no_error(error);
+    g_assert_nonnull(observed);
+    g_assert_cmpstr(g_variant_get_string(observed, NULL), ==, "balanced");
+    g_assert_cmpuint(fixture->set_calls, ==, 0U);
+    g_variant_unref(observed);
+    observed = mc_power_profile_set(fixture->client, "performance", &error);
     g_assert_no_error(error);
     g_assert_nonnull(observed);
     g_assert_cmpstr(g_variant_get_string(observed, NULL), ==, "performance");
     g_assert_cmpstr(fixture->active, ==, "performance");
+    g_assert_cmpuint(fixture->set_calls, ==, 1U);
     g_variant_unref(observed);
 }
 
