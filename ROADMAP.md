@@ -1,3 +1,6 @@
+Warning: truncated output (original token count: 13640)
+Total output lines: 287
+
 # maccontrold roadmap
 
 ## Phase 0 — Bootstrap
@@ -166,40 +169,7 @@ Read-only C/GLib/GIO service foundation exists on `codex/read-only-service-found
 ## Read-only brightness observations checkpoint (2026-12-13)
 
 - Added cached GetDisplayStatus with separate backlight and keyboard-backlight inventories from /sys/class/backlight and /sys/class/leds/*kbd_backlight. This service only reads; brightness writes remain unsupported.
-- Discovery is bounded to 128 directory entries and 16 valid devices per class. Device names, byte counts, integer syntax, current/max consistency and maximum values are validated. Missing or malformed controls are omitted instead of reported as zero.
-- Capability IDs are display.backlight-read and display.keyboard-backlight-read and appear only when a corresponding valid device is observed. Values include raw current/max and derived percentage; observations include monotonic snapshot freshness.
-- Synthetic fixtures cover one valid display backlight, one valid Apple-style keyboard backlight, current above maximum, and zero maximum. The D-Bus introspection XML and runtime method table are parity-tested.
-- Normal, ASan/UBSan and GCC -fanalyzer suites passed, including synthetic sysfs fixtures; the normal and analyzer runs also exercise private D-Bus API serialization. Offline systemd unit validation passed in /tmp/maccontrold-stage-system with temporary dbus.service/dbus.socket dependency stubs; systemd-analyze security reported exposure level 2.8 (OK).
-- tests/run-system-bus-smoke.sh passed on a disposable system-type bus. It loaded the shipped D-Bus policy, registered the manually started service, verified GetVersion and GetDisplayStatus, restarted the bus, verified daemon reconnection, and shut down cleanly. Systemd D-Bus activation remains unqualified because this host does not run a system service manager.
-- No host brightness was changed, no system package/unit was installed or started, and no physical display policy was modified.
-- Next: rerun sanitizer/analyzer qualification, validate the D-Bus system policy on a disposable bus, then add standard power-profile readback if an existing provider exposes it.
-
-## Power profile readback checkpoint (2026-12-13)
-
-- Added cached GetPowerProfileStatus and the fresh-only capability power.profile-readback. This reports only provider state, the provider's active profile, its advertised profile list, and optional performance degradation reason.
-- Supports both documented D-Bus aliases: org.freedesktop.UPower.PowerProfiles at /org/freedesktop/UPower/PowerProfiles and legacy net.hadess.PowerProfiles at /net/hadess/PowerProfiles. Discovery is non-activating and asynchronous, with bounded owner/property call timeouts.
-- Parses documented ActiveProfile (s), Profiles (aa{sv}) Profile/Driver entries, and optional PerformanceDegraded (s). Lists are capped at 16, strings are length/UTF-8 bounded, duplicate profile names and active profiles absent from the provider list are rejected. No profile selection, profile hold, CPU governor, or power-limit action is performed.
-- Normal private-bus tests cover parser bounds, modern alias discovery, stale retention after provider loss, and fallback/recovery through the legacy alias. Normal, ASan/UBSan, and GCC -fanalyzer builds and suites all pass; provider Properties.GetAll integration is skipped in ASan due the separately documented host GLib/GIO worker-thread LeakSanitizer allocation.
-- Interface types and alias/path compatibility were checked against the [upstream power-profiles-daemon D-Bus reference](https://upower.pages.freedesktop.org/power-profiles-daemon/gdbus-org.freedesktop.UPower.PowerProfiles.html) and [Debian's generated reference](https://freedesktop-team.pages.debian.net/power-profiles-daemon/gdbus-org.freedesktop.UPower.PowerProfiles.html). Capability still means read-back availability only; it does not establish that a profile is safe or supported for direct control.
-- No host power-profile provider was called, no profile was selected, and no power policy changed.
-- Next: finish sanitizer/analyzer qualification, then investigate read-only standard CPU governor/energy-preference/RAPL observations and power-policy ownership conflicts.
-
-## CPU and RAPL readback checkpoint (2026-12-13)
-
-- Added GetCpuPowerStatus with fresh/stale/unavailable state and capability IDs cpu.frequency-policy-read, cpu.energy-preference-read, and cpu.rapl-read. Discovery reads standard cpufreq policy paths and falls back to the cpu0 path when the policy directory is absent.
-- Reports driver-reported frequency and policy min/max kHz, scaling driver/governor and available values, active/available energy preference, and RAPL package name plus presence of an accessible energy counter/range and consistent power-limit constraint metadata. No energy counter is periodically sampled; power-limit values are not exposed.
-- Directory scans are capped at 32 CPU policies and 32 RAPL entries, with 16 RAPL constraints inspected per entry, 4 KiB maximum text attributes, 128-byte identifiers, and bounded numeric fields. Malformed/contradictory values are omitted. The read-only provider does not imply that maccontrold owns CPU or package-power policy.
-- Synthetic tests cover CPU policy/EPP values, RAPL counter range and consistent constraints, malformed policy data, contradictory constraints, and explicit unavailable state. Normal, ASan/UBSan, and GCC -fanalyzer build and service suites pass; provider D-Bus integration remains in the normal/analyzer runs and is skipped under ASan due the documented GLib/GIO worker allocation.
-- Session smoke passed duplicate-name rejection and SIGTERM cleanup; reconnect smoke passed bus loss/recovery and 200 concurrent read requests; disposable system-type bus smoke passed policy loading, API registration, cached display/CPU power methods, bus restart, and shutdown.
-- DESTDIR install staging passed for the binary, API XML, system D-Bus service/policy, systemd unit and sysusers file. Offline systemd verification passed with temporary dbus.service/dbus.socket placeholders; security exposure score remains 2.8 (OK).
-- Host-backed status smoke read only DMI/CPU/kernel/memory identity, DRM runtime state/active-card identity, backlight attributes, CPU cpufreq/EPP attributes, and RAPL range/constraint metadata. It did not sample the energy counter or write a governor, EPP, RAPL constraint, brightness, thermal control, GPU state, or any host power policy.
-- Next: qualify sanitizer/analyzer and the disposable system bus, then investigate standard charge-threshold capability discovery and conflicts with existing CPU/power policy services.
-
-
-## Battery charge-threshold readback checkpoint (2026-12-13)
-
-- Added bounded read-only discovery for standard `charge_control_start_threshold` and `charge_control_end_threshold` attributes on supplies reporting `type=Battery`. Values outside 0–100, malformed values, and contradictory start/end pairs are omitted. Non-battery supplies are ignored.
-- `GetPowerStatus` exposes charge threshold observations and freshness independently of UPower presence. `battery.charge-threshold-read` is advertised only when a valid value was observed. No setter or arbitrary sysfs access is exposed.
+- Discovery is bounded to 128 directory entries and 16 valid devices per class. Device names, byte counts, integer syntax, current/max consistency and maximum values are validated. Missing or malformed con…1640 tokens truncated…. No setter or arbitrary sysfs access is exposed.
 - Synthetic fixtures verify a valid BAT0 (50/80), contradictory BAT1, malformed BAT2, and an AC supply containing a misleading threshold attribute. The service test verifies UPower remains unavailable while threshold readback is fresh.
 - Normal `-Werror` build and private-D-Bus Meson suite passed. ASan/UBSan and GCC `-fanalyzer` builds and suites also passed; the sanitizer build skips provider `Properties.GetAll` integration cases because this host GLib/GIO build reports a worker-thread allocation leak. Session, reconnect (including 200 concurrent cached requests), and disposable system-type bus smoke scripts passed.
 - The ABI allows those attributes to be writable at kernel level, but maccontrold opens them with `O_RDONLY` and implements no mutation API. See the [kernel power-supply ABI](https://github.com/torvalds/linux/blob/master/Documentation/ABI/testing/sysfs-class-power) and [power-supply class guide](https://docs.kernel.org/power/power_supply_class.html).
@@ -283,4 +253,5 @@ Read-only C/GLib/GIO service foundation exists on `codex/read-only-service-found
 - Implemented the first provider-owned action in build-tree `macctl`: `power profile <name>` calls power-profiles-daemon directly as the user, checks `NameHasOwner` without activating it, validates the exact name against bounded `Profiles`, makes the standard `Properties.Set`, and confirms `ActiveProfile` readback. This avoids adding a maccontrold mutation endpoint or confusing the daemon service UID with the caller. Synthetic private-bus tests cover applied/readback success, unsupported profile, provider readback mismatch, invalid input, the legacy alias, and absent provider. No physical policy service was contacted.
 - Added end-to-end synthetic private-bus tests that invoke the actual macctl executable with `DBUS_SYSTEM_BUS_ADDRESS` pointed only at the fixture. They verify the JSON schema/result, observed property change, unsupported-profile exit code, and incomplete-command usage exit code. Human and JSON output contracts are documented.
 - Normal, GCC `-fanalyzer`, and ASan/UBSan/LeakSanitizer suites pass 16/16. Read-only host package inspection found no installed power-profiles-daemon or matching Polkit action; provider denial/prompt behavior remains unqualified across supported distro versions. No physical PPD service was contacted.
+- DESTDIR staging after the CLI change still installs only `maccontrold`, its D-Bus XML/policy/activation files, the systemd unit, and sysusers entry under `/usr`; `macctl` remains build-tree-only and does not collide with macfand's client. `xmllint` passes on staged D-Bus XML/policy. No host installation or service activation occurred.
 - Next: qualify provider authorization behavior in a disposable distribution environment, then identify the next provider-owned action. Battery threshold writes still need a separate narrow broker decision. XCB async lifecycle and Xvfb event delivery remain separate follow-up items.
