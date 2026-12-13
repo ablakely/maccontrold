@@ -20,6 +20,14 @@ test_topology = executable('test-maccontrold-session-topology',
   link_with: topology_lib, dependencies: [glib_dep, gio_dep])
 test('session display topology validation', test_topology, timeout: 10)
 
+refresh_coalescer_lib = static_library('maccontrold-session-refresh-coalescer',
+  ['refresh_coalescer.c'], include_directories: include_directories('.'),
+  dependencies: [glib_dep])
+test_refresh_coalescer = executable('test-maccontrold-session-refresh-coalescer',
+  'test_refresh_coalescer.c', include_directories: include_directories('.'),
+  link_with: refresh_coalescer_lib, dependencies: [glib_dep])
+test('session display refresh coalescing', test_refresh_coalescer, timeout: 10)
+
 xrandr_dep = dependency('xrandr', required: false)
 if xrandr_dep.found()
   session_xrandr_lib = static_library('maccontrold-session-xrandr',

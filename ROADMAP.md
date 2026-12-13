@@ -237,4 +237,5 @@ Read-only C/GLib/GIO service foundation exists on `codex/read-only-service-found
 - RandR mode-ID lookups now use a bounded hash index rather than repeated linear scans through the server mode table.
 - Added a synthetic XRandR API fixture covering RandR 1.5 monitors, pre-1.5 CRTC fallback, extension absence, bounds, bad timing, dangling IDs, transforms, and current mode. Normal, ASan/UBSan (`detect_leaks=0`), and GCC `-fanalyzer` fixture runs pass. No live X server was opened.
 - `Xvfb` is not installed on this build host, so protocol behavior, topology-change events, and server-loss handling remain untested. No host X display was opened.
-- Next: add synthetic XRandR API test doubles or an Xvfb-backed fixture, then complete bounded asynchronous collection and change-event coalescing before any host display comparison.
+- Added a main-context refresh coalescer with bounded delay and cancellation. The 100-event burst and cancellation tests pass. It does not run the synchronous provider asynchronously or provide a query deadline.
+- Next: introduce a nonblocking provider query boundary with timeout/freshness handling and coalesce RandR invalidations while a query is in flight; Xvfb qualification is unavailable on this host until Xvfb is installed or supplied.
