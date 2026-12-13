@@ -64,3 +64,10 @@ Initial read-only C/GLib/GIO service skeleton exists on `codex/read-only-service
 - `DESTDIR=/tmp/maccontrold-stage ninja -C /tmp/maccontrold-build install`: passed; staged only `/usr/bin/maccontrold` and the API XML under `/usr/share/dbus-1/interfaces`. No host installation or activation unit was created.
 - One manual private-session service run read CrackBook DMI/CPU-present/OS/kernel/memory identity. This was read-only and did not query any GPU node, temperature, fan, SMC or power-control interface.
 - Remaining: license confirmation before importing third-party code; typed provider modules and freshness timestamps; system-bus disconnect/reconnect; stable custom error namespace; polkit only when typed mutations are introduced; no graphics, battery, display or power mutations are implemented.
+
+## Follow-up provider checkpoint (2026-12-13)
+
+- Added an immutable-value observation cache contract with monotonic timestamps, a bounded freshness age, explicit unavailable/fresh/stale states, and rejection of out-of-order provider completions.
+- Added synthetic boundary tests for empty observations, invalid timestamps, exact freshness deadline, stale deadline, clock rollback, stale completion rejection, and replacement by a newer typed value.
+- Normal, ASan/UBSan, and GCC `-fanalyzer` builds and Meson tests pass. Private D-Bus tests require an escalated test invocation in this sandbox because it otherwise forbids the temporary Unix sockets.
+- The API is currently a provider utility; no graphics or power provider uses it yet. Next: use the cache for typed provider status, then add bounded D-Bus reconnection and name-loss behavior. Authorization remains deferred until validated mutations exist.

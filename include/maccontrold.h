@@ -17,6 +17,24 @@ struct mc_platform_roots {
 
 struct mc_service;
 
+/* Provider observations use GLib monotonic microseconds, never wall-clock
+ * time. The observation owns a reference to its immutable value. */
+struct mc_observation;
+enum mc_observation_state {
+    MC_OBSERVATION_UNAVAILABLE,
+    MC_OBSERVATION_FRESH,
+    MC_OBSERVATION_STALE
+};
+
+struct mc_observation *mc_observation_new(gint64 max_age_us);
+void mc_observation_free(struct mc_observation *observation);
+gboolean mc_observation_update(struct mc_observation *observation,
+                               GVariant *value, /* consumes one reference */
+                               gint64 observed_monotonic_us);
+enum mc_observation_state mc_observation_read(
+    const struct mc_observation *observation, gint64 now_monotonic_us,
+    GVariant **value, gint64 *age_us);
+
 GVariant *mc_platform_capabilities(const struct mc_platform_roots *roots);
 GVariant *mc_platform_properties(const struct mc_platform_roots *roots);
 

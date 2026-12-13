@@ -7,7 +7,7 @@ gio_unix_dep = dependency('gio-unix-2.0', version: '>=2.70')
 inc = include_directories('include')
 
 service_lib = static_library('maccontrold-service',
-  ['src/service.c', 'src/platform.c'],
+  ['src/service.c', 'src/platform.c', 'src/observation.c'],
   include_directories: inc,
   dependencies: [glib_dep, gio_dep])
 

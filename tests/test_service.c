@@ -343,6 +343,54 @@ static void test_introspection_xml_matches_api(struct test_fixture *fixture,
     (void)file_length;
 }
 
+static void test_monotonic_observation_freshness(void)
+{
+    g_assert_null(mc_observation_new(0));
+    g_assert_null(mc_observation_new(-1));
+    struct mc_observation *observation = mc_observation_new(1000);
+    g_assert_nonnull(observation);
+    GVariant *value = NULL;
+    gint64 age = 0;
+    g_assert_cmpint(mc_observation_read(observation, 10000, &value, &age),
+                    ==, MC_OBSERVATION_UNAVAILABLE);
+    g_assert_null(value);
+    g_assert_cmpint(age, ==, -1);
+
+    g_assert_false(mc_observation_update(observation,
+        g_variant_new_string("bad timestamp"), 0));
+    g_assert_true(mc_observation_update(observation,
+        g_variant_new_string("fresh"), 10000));
+    g_assert_cmpint(mc_observation_read(observation, 11000, &value, &age),
+                    ==, MC_OBSERVATION_FRESH);
+    g_assert_cmpint(age, ==, 1000);
+    const gchar *text = NULL;
+    g_variant_get(value, "&s", &text);
+    g_assert_cmpstr(text, ==, "fresh");
+    g_variant_unref(value);
+
+    /* Out-of-order provider completions cannot replace newer data. */
+    g_assert_false(mc_observation_update(observation,
+        g_variant_new_string("late stale result"), 9999));
+    g_assert_cmpint(mc_observation_read(observation, 11001, &value, &age),
+                    ==, MC_OBSERVATION_STALE);
+    g_assert_null(value);
+    g_assert_cmpint(age, ==, 1001);
+    g_assert_cmpint(mc_observation_read(observation, 9999, &value, &age),
+                    ==, MC_OBSERVATION_UNAVAILABLE);
+    g_assert_null(value);
+    g_assert_cmpint(age, ==, -1);
+
+    g_assert_true(mc_observation_update(observation,
+        g_variant_new_uint32(42), 12000));
+    g_assert_cmpint(mc_observation_read(observation, 12001, &value, &age),
+                    ==, MC_OBSERVATION_FRESH);
+    guint32 number = 0;
+    g_variant_get(value, "u", &number);
+    g_assert_cmpuint(number, ==, 42U);
+    g_variant_unref(value);
+    mc_observation_free(observation);
+}
+
 int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
@@ -363,5 +411,7 @@ int main(int argc, char **argv)
         setup_fixture, test_bounded_malformed_platform_file, teardown_fixture);
     g_test_add("/dbus/introspection-parity", struct test_fixture, NULL,
         setup_fixture, test_introspection_xml_matches_api, teardown_fixture);
+    g_test_add_func("/provider/monotonic-freshness",
+                    test_monotonic_observation_freshness);
     return g_test_run();
 }
