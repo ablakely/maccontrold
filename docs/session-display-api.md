@@ -68,6 +68,14 @@ name re-registration. The supervisor and service modules are not yet wired into
 an installed executable; the existing system daemon remains independent of
 this user-session component.
 
+A single-flight `GTask` worker primitive now runs provider queries away from
+the GLib main context, rejects non-dictionary and over-one-MiB results, reports
+cancellation on the main context, and retains callback data until an active
+worker drains after teardown. Its fixtures cover single-flight behavior,
+cancellation, result validation and safe destruction. No worker is connected to
+live XRandR calls yet; the current query callback is an injection point for
+synthetic providers.
+
 `GetDisplayTopology` contains separate `monitors`, `outputs`, and `providers` arrays, each `a(sa{sv})`, plus screen geometry and the negotiated RandR version. Keeping RandR monitor objects separate from output connectors preserves clone relationships and virtual monitor objects. Entries include a source-local ID, current geometry, active state, primary state where provided, rotation/reflection, current mode and rate, and bounded available modes. Connector/provider association is reported only when the server exposes it. Missing EDID or provider data is omitted; raw EDID and serial numbers are not returned. An `output:<RandR-name>` identifier is session-scoped and is not promised to survive reconnect or hardware replacement.
 
 The topology dictionary also contains `provider-state` (`fresh`, `stale`, or `unavailable`) and monotonic `snapshot-age-usec`. If the X server or RandR extension is absent, the method returns a stable provider-unavailable error; it must not fabricate an empty topology that appears to mean no displays exist. RandR 1.5 monitor objects are used when available. Older servers report output/CRTC relationships without pretending they provide equivalent monitor-object semantics. Unknown fields are ignored by clients; new fields and capability IDs are additive within major 1.

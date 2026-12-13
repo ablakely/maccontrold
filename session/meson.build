@@ -51,6 +51,14 @@ test_session_supervisor = executable('test-maccontrold-session-supervisor',
   dependencies: [glib_dep, gio_dep])
 test('session display bus supervisor', test_session_supervisor, timeout: 20)
 
+session_worker_lib = static_library('maccontrold-session-worker',
+  ['session_worker.c'], include_directories: include_directories('.'),
+  dependencies: [glib_dep, gio_dep])
+test_session_worker = executable('test-maccontrold-session-worker',
+  'test_session_worker.c', include_directories: include_directories('.'),
+  link_with: session_worker_lib, dependencies: [glib_dep, gio_dep])
+test('session display query worker', test_session_worker, timeout: 10)
+
 refresh_coalescer_lib = static_library('maccontrold-session-refresh-coalescer',
   ['refresh_coalescer.c'], include_directories: include_directories('.'),
   dependencies: [glib_dep])
