@@ -8,9 +8,9 @@
 
 ## Phase 1 — Read-only platform service
 - [x] Implement version, capabilities and typed read-only platform inventory.
-- [ ] Implement bounded provider interface and monotonic freshness tracking.
+- [x] Implement a typed immutable observation cache with monotonic timestamps, maximum age and stale/unavailable states; serve D-Bus platform data from a five-second refreshed cache.
 - [x] Test private D-Bus method signatures, malformed parameters, unsupported methods, duplicate object registration, provider absence and missing files.
-- [ ] Test private bus name ownership conflict, bus loss/reconnect, provider timeout and stale asynchronous results.
+- [ ] Test private bus name ownership conflict, bus loss/reconnect, D-Bus-boundary stale results and provider timeout.
 - [ ] Inventory DMI, CPU topology, memory, kernel/OS and safe hardware identifiers.
 - [ ] Build and test without root or running system service.
 
@@ -63,11 +63,19 @@ Initial read-only C/GLib/GIO service skeleton exists on `codex/read-only-service
 - `sh tests/run-session-smoke.sh /tmp/maccontrold-build/maccontrold`: passed using a disposable D-Bus session. It verified name registration, duplicate-owner rejection, version/capability/platform replies, and SIGTERM cleanup.
 - `DESTDIR=/tmp/maccontrold-stage ninja -C /tmp/maccontrold-build install`: passed; staged only `/usr/bin/maccontrold` and the API XML under `/usr/share/dbus-1/interfaces`. No host installation or activation unit was created.
 - One manual private-session service run read CrackBook DMI/CPU-present/OS/kernel/memory identity. This was read-only and did not query any GPU node, temperature, fan, SMC or power-control interface.
-- Remaining: license confirmation before importing third-party code; typed provider modules and freshness timestamps; system-bus disconnect/reconnect; stable custom error namespace; polkit only when typed mutations are introduced; no graphics, battery, display or power mutations are implemented.
+- Remaining at that checkpoint: license confirmation before importing third-party code; typed provider modules; system-bus disconnect/reconnect; stable custom error namespace; polkit only when typed mutations are introduced; no graphics, battery, display or power mutations are implemented.
 
 ## Follow-up provider checkpoint (2026-12-13)
 
 - Added an immutable-value observation cache contract with monotonic timestamps, a bounded freshness age, explicit unavailable/fresh/stale states, and rejection of out-of-order provider completions.
 - Added synthetic boundary tests for empty observations, invalid timestamps, exact freshness deadline, stale deadline, clock rollback, stale completion rejection, and replacement by a newer typed value.
 - Normal, ASan/UBSan, and GCC `-fanalyzer` builds and Meson tests pass. Private D-Bus tests require an escalated test invocation in this sandbox because it otherwise forbids the temporary Unix sockets.
-- The API is currently a provider utility; no graphics or power provider uses it yet. Next: use the cache for typed provider status, then add bounded D-Bus reconnection and name-loss behavior. Authorization remains deferred until validated mutations exist.
+- The initial API was a provider utility; the next step was to use it for platform snapshots. Authorization remains deferred until validated mutations exist.
+
+## Cached platform snapshot follow-up
+
+- `GetPlatform` and `GetCapabilities` now serve cached platform observations. A main-context timer refreshes the bounded local-file inventory every five seconds; the D-Bus method dispatch path no longer opens platform files.
+- Platform properties include `snapshot-state` and monotonic `snapshot-age-usec`; snapshots become stale after fifteen seconds. The first snapshot is collected before object registration.
+- `GetCapabilities` constructs a new D-Bus value from cached stable string IDs. ASan caught a GVariant lifetime bug during the first cached implementation; it was corrected by storing owned strings rather than retaining a shared GVariant.
+- Normal, ASan/UBSan, and GCC analyzer Meson tests pass. The private session smoke passes registration, duplicate ownership, read-only calls, and SIGTERM cleanup. Host discovery remained read-only.
+- Remaining: system-bus loss/reconnect/name-loss handling; stale result testing at the D-Bus boundary; typed graphics/power providers; license decision; no privileged mutations or system service are installed.

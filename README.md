@@ -2,7 +2,7 @@
 
 MacControl's independent Linux platform-management service. It coordinates capability-aware graphics, display, CPU/power, battery, backlight, inventory and diagnostics providers for macctl and MacApplet.
 
-**Status:** initial read-only service and private D-Bus tests are implemented on `codex/read-only-service-foundation`. The daemon is buildable and testable without root. No system service, hardware policy mutation, GPU operation or package installation is enabled.
+**Status:** a read-only service foundation is published on `codex/read-only-service-foundation`. The daemon is buildable and testable without root. No system service, hardware policy mutation, GPU operation or package installation is enabled.
 
 ## Design
 
@@ -13,7 +13,7 @@ MacControl's independent Linux platform-management service. It coordinates capab
 - Run on ordinary Linux installations as well as Apple hardware; no dependency on linux-crackbook.
 - macfand retains independent cooling policy and hardware ownership.
 
-The API currently exposes version, capability discovery, typed platform identity, an empty graphics-device list until a safe provider is qualified, and explicit unavailable power-provider status. It reads bounded DMI, CPU-present, OS release, kernel release, and memory files. Serial numbers are excluded. No temperature or power value is fabricated when a provider is absent.
+The API currently exposes version, capability discovery, typed platform identity, an empty graphics-device list until a safe provider is qualified, and explicit unavailable power-provider status. Platform snapshots are read on service startup and refreshed on a five-second main-context timer; D-Bus methods return the cache and include `snapshot-state` (`fresh`, `stale`, `unavailable`) and `snapshot-age-usec`. Snapshot freshness expires after fifteen seconds. The reader uses bounded DMI, CPU-present, OS release, kernel release, and memory files. Serial numbers are excluded. No temperature or power value is fabricated when a provider is absent.
 
 ## Build and isolated development
 

@@ -180,6 +180,14 @@ static void test_platform_and_capabilities(struct test_fixture *fixture,
     const gchar *os_name = NULL;
     g_assert_true(g_variant_lookup(properties, "os-name", "&s", &os_name));
     g_assert_cmpstr(os_name, ==, "Synthetic Linux");
+    const gchar *snapshot_state = NULL;
+    g_assert_true(g_variant_lookup(properties, "snapshot-state", "&s",
+                                    &snapshot_state));
+    g_assert_cmpstr(snapshot_state, ==, "fresh");
+    guint64 snapshot_age = G_MAXUINT64;
+    g_assert_true(g_variant_lookup(properties, "snapshot-age-usec", "t",
+                                    &snapshot_age));
+    g_assert_cmpuint(snapshot_age, <, 15U * G_USEC_PER_SEC);
     g_variant_unref(properties);
     g_variant_unref(reply);
 
@@ -261,16 +269,11 @@ static void test_missing_platform_data(struct test_fixture *fixture,
         "class/dmi/id/product_name", NULL);
     g_assert_cmpint(g_unlink(product), ==, 0);
     g_free(product);
-    GVariant *reply = call_method(fixture, "GetPlatform", g_variant_new("()"),
-                                   NULL);
-    GVariant *properties = g_variant_get_child_value(reply, 0);
+    GVariant *properties = mc_platform_properties(&fixture->roots);
     g_assert_null(g_variant_lookup_value(properties, "product-name", NULL));
     g_variant_unref(properties);
-    g_variant_unref(reply);
 
-    GVariant *caps_reply = call_method(fixture, "GetCapabilities",
-                                       g_variant_new("()"), NULL);
-    GVariant *caps = g_variant_get_child_value(caps_reply, 0);
+    GVariant *caps = mc_platform_capabilities(&fixture->roots);
     gboolean found = FALSE;
     GVariantIter iter;
     const gchar *item = NULL;
@@ -280,7 +283,6 @@ static void test_missing_platform_data(struct test_fixture *fixture,
     /* sys_vendor remains present, so the DMI group remains available. */
     g_assert_true(found);
     g_variant_unref(caps);
-    g_variant_unref(caps_reply);
 }
 
 static void test_bounded_malformed_platform_file(
@@ -294,21 +296,16 @@ static void test_bounded_malformed_platform_file(
     oversized[sizeof(oversized) - 1U] = '\0';
     g_assert_true(g_file_set_contents(path, oversized,
         (gssize)(sizeof(oversized) - 1U), NULL));
-    GVariant *reply = call_method(fixture, "GetPlatform", g_variant_new("()"),
-                                   NULL);
-    GVariant *properties = g_variant_get_child_value(reply, 0);
+    GVariant *properties = mc_platform_properties(&fixture->roots);
     g_assert_null(g_variant_lookup_value(properties, "product-name", NULL));
     g_variant_unref(properties);
-    g_variant_unref(reply);
 
     const gchar invalid_utf8[] = {(gchar)0xff, '\n'};
     g_assert_true(g_file_set_contents(path, invalid_utf8,
                                       sizeof(invalid_utf8), NULL));
-    reply = call_method(fixture, "GetPlatform", g_variant_new("()"), NULL);
-    properties = g_variant_get_child_value(reply, 0);
+    properties = mc_platform_properties(&fixture->roots);
     g_assert_null(g_variant_lookup_value(properties, "product-name", NULL));
     g_variant_unref(properties);
-    g_variant_unref(reply);
     g_free(path);
 }
 

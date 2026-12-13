@@ -8,6 +8,9 @@ struct mc_service {
     gchar *proc_root;
     gchar *os_release_path;
     guint registration_id;
+    guint refresh_source;
+    struct mc_observation *platform_snapshot;
+    gchar **capabilities;
 };
 
 static const gchar introspection_xml[] =
@@ -46,6 +49,41 @@ static void return_power_status(GDBusMethodInvocation *invocation)
         g_variant_new("(@a{sv})", g_variant_builder_end(&status)));
 }
 
+static void refresh_platform_snapshot(struct mc_service *service)
+{
+    GVariant *properties = mc_platform_properties(&service->roots);
+    GVariant *capability_variant = mc_platform_capabilities(&service->roots);
+    gsize capability_count = g_variant_n_children(capability_variant);
+    gchar **capabilities = g_try_new0(gchar *, capability_count + 1U);
+    if (capabilities) {
+        for (gsize i = 0; i < capability_count; i++) {
+            GVariant *child = g_variant_get_child_value(capability_variant, i);
+            capabilities[i] = g_strdup(g_variant_get_string(child, NULL));
+            g_variant_unref(child);
+            if (!capabilities[i]) {
+                g_strfreev(capabilities);
+                capabilities = NULL;
+                break;
+            }
+        }
+    }
+    g_variant_unref(capability_variant);
+    gint64 observed = g_get_monotonic_time();
+    (void)mc_observation_update(service->platform_snapshot,
+                                properties, observed);
+    if (capabilities) {
+        g_strfreev(service->capabilities);
+        service->capabilities = capabilities;
+    }
+}
+
+static gboolean refresh_timer(gpointer user_data)
+{
+    struct mc_service *service = user_data;
+    refresh_platform_snapshot(service);
+    return G_SOURCE_CONTINUE;
+}
+
 static void method_call(GDBusConnection *connection, const gchar *sender,
                         const gchar *object_path, const gchar *interface_name,
                         const gchar *method_name, GVariant *parameters,
@@ -62,13 +100,30 @@ static void method_call(GDBusConnection *connection, const gchar *sender,
             g_variant_new("(ss)", MACCONTROLD_VERSION,
                           MACCONTROLD_API_MAJOR));
     } else if (g_strcmp0(method_name, "GetCapabilities") == 0) {
-        GVariant *capabilities = mc_platform_capabilities(&service->roots);
+        GVariantBuilder builder;
+        g_variant_builder_init(&builder, G_VARIANT_TYPE("as"));
+        for (guint i = 0; service->capabilities && service->capabilities[i]; i++)
+            g_variant_builder_add(&builder, "s", service->capabilities[i]);
         g_dbus_method_invocation_return_value(invocation,
-            g_variant_new("(@as)", capabilities));
+            g_variant_new("(@as)", g_variant_builder_end(&builder)));
     } else if (g_strcmp0(method_name, "GetPlatform") == 0) {
-        GVariant *platform = mc_platform_properties(&service->roots);
+        GVariant *snapshot = NULL;
+        gint64 age_us = -1;
+        enum mc_observation_state snapshot_state = mc_observation_read(
+            service->platform_snapshot, g_get_monotonic_time(),
+            &snapshot, &age_us);
+        GVariantDict platform;
+        g_variant_dict_init(&platform, snapshot);
+        const gchar *state = snapshot_state == MC_OBSERVATION_FRESH ? "fresh"
+            : snapshot_state == MC_OBSERVATION_STALE ? "stale" : "unavailable";
+        g_variant_dict_insert(&platform, "snapshot-state", "s", state);
+        if (age_us >= 0)
+            g_variant_dict_insert(&platform, "snapshot-age-usec", "t",
+                                  (guint64)age_us);
+        GVariant *properties = g_variant_dict_end(&platform);
+        g_clear_pointer(&snapshot, g_variant_unref);
         g_dbus_method_invocation_return_value(invocation,
-            g_variant_new("(@a{sv})", platform));
+            g_variant_new("(@a{sv})", properties));
     } else if (g_strcmp0(method_name, "GetGraphicsDevices") == 0) {
         GVariantBuilder devices;
         g_variant_builder_init(&devices, G_VARIANT_TYPE("a(sa{sv})"));
@@ -103,12 +158,21 @@ struct mc_service *mc_service_register(GDBusConnection *connection,
         return NULL;
     }
     service->connection = g_object_ref(connection);
+    service->platform_snapshot = mc_observation_new(
+        15 * G_USEC_PER_SEC);
+    if (!service->platform_snapshot) {
+        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_NO_SPACE,
+                            "Unable to allocate platform snapshot cache");
+        goto fail;
+    }
     service->sysfs_root = g_strdup(roots->sysfs_root);
     service->proc_root = g_strdup(roots->proc_root);
     service->os_release_path = g_strdup(roots->os_release_path);
     service->roots.sysfs_root = service->sysfs_root;
     service->roots.proc_root = service->proc_root;
     service->roots.os_release_path = service->os_release_path;
+    refresh_platform_snapshot(service);
+    service->refresh_source = g_timeout_add_seconds(5, refresh_timer, service);
     service->introspection = g_dbus_node_info_new_for_xml(introspection_xml,
                                                            error);
     if (!service->introspection) goto fail;
@@ -128,6 +192,9 @@ void mc_service_unregister(struct mc_service *service)
     if (service->registration_id && service->connection)
         g_dbus_connection_unregister_object(service->connection,
                                              service->registration_id);
+    if (service->refresh_source) g_source_remove(service->refresh_source);
+    g_clear_pointer(&service->platform_snapshot, mc_observation_free);
+    g_strfreev(service->capabilities);
     g_clear_pointer(&service->introspection, g_dbus_node_info_unref);
     g_clear_object(&service->connection);
     g_free(service->sysfs_root);

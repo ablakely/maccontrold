@@ -14,11 +14,11 @@ Follow the existing MacControl integration contract:
 - Object: `/org/maccontrol/Maccontrold1`
 - `GetVersion() -> (ss)`: daemon version and API major string.
 - `GetCapabilities() -> (as)`: stable capability identifiers.
-- `GetPlatform() -> (a{sv})`: typed platform inventory.
+- `GetPlatform() -> (a{sv})`: typed platform inventory plus `snapshot-state` and monotonic `snapshot-age-usec` freshness metadata.
 - `GetGraphicsDevices() -> (a(sa{sv}))`: stable-per-boot IDs and typed observed properties.
 - `GetPowerStatus() -> (a{sv})`: provider availability, observation freshness and power/battery/CPU data.
 
-Document complete introspection XML, property types and bounds before freezing signatures. Providers must have bounded execution time, independent availability/error state and monotonic observation timestamps. Cache samples, mark stale explicitly, and never substitute zero for unknown values. Avoid waking runtime-suspended GPUs through discovery. Unknown fields/capabilities are additive; incompatible changes require a new major interface.
+Document complete introspection XML, property types and bounds before freezing signatures. Providers must have bounded execution time, independent availability/error state and monotonic observation timestamps. Platform inventory is cached, refreshed every five seconds, and marked stale after fifteen seconds. Current platform file reads are capped at 4096 bytes per file; refresh currently runs on the main context outside D-Bus method dispatch. Never substitute zero for unknown values. Avoid waking runtime-suspended GPUs through discovery. Unknown fields/capabilities are additive; incompatible changes require a new major interface.
 
 Stable error namespace proposal: `org.maccontrol.Maccontrold1.Error.*`, with Unsupported, InvalidArgument, NotAuthorized, ProviderUnavailable, Conflict, StaleData and Internal. The current read-only methods rely on standard D-Bus UnknownMethod and InvalidArgs errors; the custom error namespace is not implemented until typed mutations/provider failure contracts are introduced.
 
