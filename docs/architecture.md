@@ -1,0 +1,51 @@
+# Architecture and initial contracts
+
+## Component boundaries
+
+maccontrold owns platform capability discovery and coordinates supported policy through existing providers. It does not implement kernel drivers, fan control, window management or phone/display transport. macfand owns cooling independently; MacOverview owns workspace presentation; MacConnect owns connectivity and remote-display transport. Clients tolerate any component being absent.
+
+Start in C with GLib/GIO, Meson/Ninja, and testable provider interfaces. Keep hardware discovery, snapshot validation, policy, authorization, D-Bus serialization, and session display integration separate. Use a dedicated service account and minimum permissions where possible; no blanket root requirement. Do not install a privileged service in the initial development phase.
+
+## System D-Bus API (proposed major 1)
+
+Follow the existing MacControl integration contract:
+
+- Bus and interface: `org.maccontrol.Maccontrold1`
+- Object: `/org/maccontrol/Maccontrold1`
+- `GetVersion() -> (ss)`: daemon version and API major string.
+- `GetCapabilities() -> (as)`: stable capability identifiers.
+- `GetPlatform() -> (a{sv})`: typed platform inventory.
+- `GetGraphicsDevices() -> (a(sa{sv}))`: stable-per-boot IDs and typed observed properties.
+- `GetPowerStatus() -> (a{sv})`: provider availability, observation freshness and power/battery/CPU data.
+
+Document complete introspection XML, property types and bounds before freezing signatures. Providers must have bounded execution time, independent availability/error state and monotonic observation timestamps. Cache samples, mark stale explicitly, and never substitute zero for unknown values. Avoid waking runtime-suspended GPUs through discovery. Unknown fields/capabilities are additive; incompatible changes require a new major interface.
+
+Stable error namespace: `org.maccontrol.Maccontrold1.Error.*`, with Unsupported, InvalidArgument, NotAuthorized, ProviderUnavailable, Conflict, StaleData and Internal.
+
+Future typed mutations, not implemented or promised: SetPowerProfile(s)->s, SetGraphicsPolicy(s)->s, SetChargeThresholds(uu)->(uu). Validate supported values and caller identity; use Polkit or the responsible provider's existing authorization; return the observed result. Never accept arbitrary file paths, raw SMC keys, raw PCI power commands, arbitrary shell commands or unbounded requests.
+
+## Providers
+
+- Platform: DMI, OS release, kernel identity, CPU topology and memory; no unnecessary serial number publication.
+- Graphics: DRM/sysfs and switcheroo-control; distinguish enumerated, active, suspended, unavailable and unknown. Do not open suspended GPU render nodes to probe capability. External connector dependencies constrain policy.
+- Power: UPower, existing power-profile provider, logind and standard power-supply/cpufreq interfaces. Standard battery thresholds only when supported. Backlight via documented interfaces with authorization.
+- Cooling: consume independent macfand observations when useful, never own or write fan controls. Failure of either service must not compromise the other.
+- Diagnostics: bounded and redacted snapshots with provider health, age, capability and failure reason.
+
+## Display/session architecture
+
+The platform service coordinates capabilities; an unprivileged per-user backend owns Xorg/RandR and toolkit settings using the authenticated user's session. Do not pass DISPLAY/XAUTHORITY into a privileged helper or allow the system daemon to arbitrarily control another user's session. Specify separate versioned session API and caller/session binding before implementation.
+
+Display model includes physical and logical monitor identity, connector/provider association, EDID where available, current/available modes, refresh, geometry, rotation, primary status and scaling capability. Logical MacConnect outputs are distinct from physical DRM connectors. Coordinate workspace placement with i3 IPC and MacOverview without taking over their policy.
+
+Owner baseline: Intel-driven Retina eDP-1 2880x1800, Radeon-associated HDMI-1-3 Dell 1920x1080 at 60 Hz above it; XRandR/i3 active, owner confirmed visible picture. The mixed-DPI UI is oversized on Dell. .Xresources contains Xft.dpi: 136, but the queried active X resources and scale environment variables did not establish effective scaling. Both attempted RandR scale transforms caused cropping/partial coverage; exact cause unknown. Preserve unscaled working layout. No external hotplug wake qualification under experimental runtime PM.
+
+Separate toolkit-native scaling, session-wide Xft/Xsettings, per-application overrides and framebuffer resampling. X11 cannot guarantee universal independent per-monitor application DPI. Advertise only supported mechanisms. Future Wayland backend can use its own compositor-specific capabilities.
+
+Validate modes, transform/panning, framebuffer bounds, identities and provider capabilities before mutations. Snapshot old state; require explicit confirmation with timed rollback and safe fallback on partial failure, disconnect or session loss. Do not silently edit user configuration. Display profiles are opt-in and must not restore to the wrong connector/device. Never require Radeon power for a software-backed virtual monitor.
+
+## Testing and packaging
+
+Use synthetic sysfs roots and private D-Bus services with injected failure, malformed inputs, timeout, stale and disconnected provider cases. Isolate live session experiments in disposable Xvfb/i3 environments first. No physical mutation in automated tests. Test least privilege and bounded execution. Package independently for Arch with staged systemd/D-Bus/Polkit files and standard /usr paths; Debian later. Do not enable host units or alter host configuration during development.
+
+See the linked upstream MacControl integration contract in README.md for existing client and provider compatibility requirements.
