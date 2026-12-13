@@ -20,6 +20,9 @@ Follow the existing MacControl integration contract:
 - `GetDisplayStatus() -> (a{sv})`: cached read-only backlight and keyboard-backlight observations.
 - `GetPowerProfileStatus() -> (a{sv})`: cached read-only active and available profiles from the existing power-profiles-daemon.
 - `GetCpuPowerStatus() -> (a{sv})`: cached cpufreq/EPP readback and RAPL interface capabilities.
+- `GetPolicyOwnershipStatus() -> (a{sv})`: cached read-only systemd service-state hints for possible policy conflicts, with explicit limits on owner attribution.
+
+The build-tree `macctl` integration prototype is an unprivileged synchronous client for the system service. It currently supports read-only `status`, `info`, `gpu`, `power`, `battery`, `display`, `cpu`, and `diagnostics` queries. `--json` returns schema version 1 with method results nested by D-Bus method name. It has no sysfs access, sudo path, fan command, or mutation request. A service/provider error is returned as a nonzero CLI result; provider absence in a successful status method stays typed data. It is not installed: the existing client in macfand retains command ownership until the platform queries are integrated there without losing fan/sensor behavior.
 
 Display status reads only standard kernel sysfs attributes. Backlight values are reported as raw current/maximum levels and a derived percentage; the daemon does not write brightness. Keyboard LEDs are selected by the `kbd_backlight` name suffix. Each discovery scans at most 128 directory entries, accepts at most 16 valid devices per class, reads each numeric attribute within 64 bytes, and rejects malformed, negative, zero-maximum, or out-of-range readings. Capabilities `display.backlight-read` and `display.keyboard-backlight-read` appear only when valid devices are observed. Display status has the same monotonic freshness metadata as the other cached provider snapshots.
 

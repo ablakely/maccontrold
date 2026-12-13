@@ -4,6 +4,8 @@ MacControl's independent Linux platform-management service. It coordinates capab
 
 **Status:** the `codex/read-only-service-foundation` branch contains a buildable read-only system service, cached platform inventory, runtime-aware DRM enumeration, optional switcheroo-control launch metadata, bounded UPower battery/AC observations, power-profile status, CPU frequency/EPP and RAPL capability discovery, kernel backlight discovery, standard battery charge-threshold readback, and advisory systemd policy-service diagnostics.
 
+The build-tree `macctl` prototype provides unprivileged read-only `status`, `info`, `gpu`, `power`, `battery`, `display`, `cpu`, and `diagnostics` queries against this service, with schema-versioned JSON via `--json`. It is not installed because the existing `macctl` in macfand owns fan and sensor commands; merge platform queries there after the cross-repository API mapping is reviewed. This prototype performs no mutations.
+
 ## Design
 
 - Native C with GLib/GIO and Meson; system D-Bus service with a versioned API.

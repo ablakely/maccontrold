@@ -43,7 +43,8 @@
 - [ ] Qualify actual hardware actions separately with owner-approved recovery plans.
 
 ## Phase 5 — Client integration
-- [ ] Coordinate existing macctl prototype in macfand; preserve fan commands and JSON compatibility.
+- [ ] Integrate platform queries into the existing macctl prototype in macfand; preserve fan/sensor commands and JSON compatibility before installing a unified binary.
+- [x] Add a build-tree-only unprivileged read-only macctl integration prototype with schema-versioned JSON and a disposable system-bus smoke test. It is deliberately not installed, avoiding a second binary alongside the existing fan client.
 - [ ] Integrate status/info/gpu/power/battery/display/keyboard/diagnostics namespaces incrementally.
 - [ ] Specify MacApplet pages, independent service health and read-only/unsupported states.
 - [ ] Coordinate MacOverview and MacConnect integration without mandatory dependencies.
@@ -62,7 +63,7 @@ No mutations are implemented. A later typed action requires a provider-owned cap
 ### Component bootstrap plans
 
 - **maccontrold:** existing repository and read-only service foundation. Continue bounded provider snapshots (switcheroo-control, UPower, CPU/power and brightness) and isolated system-bus packaging tests before typed mutations.
-- **macctl:** initially build as an unprivileged executable alongside maccontrold only if API client contracts remain independent. Discover each service/capability at runtime, return partial status, offer human and schema-versioned JSON output, and surface explicit unsupported/transport errors. Keep fan requests on macfand's authorized API.
+- **macctl:** a non-installed build-tree prototype now verifies platform D-Bus reads. Integrate its method mapping into the existing macfand CLI before packaging or installing a second command. Discover each service/capability at runtime, return partial status, offer human and schema-versioned JSON output, and surface explicit unsupported/transport errors. Keep fan requests on macfand's authorized API.
 - **mac-applet:** separate GTK repository. Begin with read-only per-service status and cooling/sensor history; expose controls only after the owner API advertises and authorizes them. Keep session display preferences outside the system daemon and never require root.
 - **mac-overview:** separate optional Xorg/i3 repository. Use i3 IPC for layout and actions; XComposite/XDamage only through a cooperating preview provider. Hidden workspace images are cached snapshots or placeholders. Measure animation frame pacing, input latency, idle use and Retina rendering on Intel before claiming 60 Hz. Touchégg can trigger transitions but does not provide compositor-grade finger tracking.
 - **linux-crackbook:** independently maintained kernel project. maccontrold reports discovered capabilities and never requires this kernel for ordinary inventory or service operation.
@@ -206,3 +207,12 @@ Read-only C/GLib/GIO service foundation exists on `codex/read-only-service-found
 - Normal and GCC `-fanalyzer` suites pass, including the positive systemd D-Bus path. ASan/UBSan passes for the parser and other service tests; the private systemd D-Bus round trip is skipped there because this host GLib/GIO runtime reports a 140-byte worker-thread allocation leak in D-Bus message decoding.
 - The disposable system-type bus smoke verifies the new method is registered and returns bounded known-unit coverage when systemd is absent. No host service state was queried for feature qualification, and no policy was changed.
 - Next: keep mutation work behind provider-specific validation and explicit authorization; sysfs values plus unit state cannot safely establish who owns CPU or RAPL policy.
+
+## Read-only macctl integration prototype (2026-12-13)
+
+- Added a build-tree-only CLI covering status, platform info, GPU, power, battery, display, CPU, and diagnostics queries. The client only calls maccontrold's documented D-Bus methods, has no sudo/sysfs/hardware mutation path, and returns nonzero on transport/service errors.
+- `--json` emits schema version 1 and method-keyed results. The disposable system-bus smoke runs `macctl --json status`, parses the document with Python's standard JSON parser, and checks API version, platform, policy status and provider-state fields.
+- Normal, ASan/UBSan and GCC `-fanalyzer` builds passed. The complete service/parser test suite and all session, reconnect and system-bus smokes passed. DESTDIR staging contains maccontrold and service artifacts only; the prototype client is intentionally not installed.
+- The existing macctl in macfand owns fan/sensor commands and JSON compatibility. This prototype must be merged into that client before the unified executable is packaged; it is kept out of installed files to avoid command collision.
+- No hardware controls or host policy were accessed or modified.
+- Next: map these D-Bus method results into the existing macfand macctl response format while preserving fan/sensor behavior, then use that same client against the separate maccontrold API.

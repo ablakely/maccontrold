@@ -1,12 +1,17 @@
 #!/bin/sh
 set -eu
-if [ "$#" -ne 2 ]; then
-    echo "usage: sh tests/run-system-bus-smoke.sh /path/to/maccontrold /path/to/maccontrold/source" >&2
+if [ "$#" -lt 2 ] || [ "$#" -gt 3 ]; then
+    echo "usage: sh tests/run-system-bus-smoke.sh /path/to/maccontrold /path/to/maccontrold/source [path/to/macctl]" >&2
     exit 2
 fi
 daemon=$1
 source_root=$2
+macctl=${3-}
 test -x "$daemon" || { echo "maccontrold is not executable" >&2; exit 2; }
+if [ -n "$macctl" ]; then
+    test -x "$macctl" || { echo "macctl is not executable" >&2; exit 2; }
+    command -v python3 >/dev/null 2>&1 || { echo "missing tool: python3" >&2; exit 77; }
+fi
 for tool in dbus-daemon gdbus; do
     command -v "$tool" >/dev/null 2>&1 || { echo "missing tool: $tool" >&2; exit 77; }
 done
@@ -76,6 +81,21 @@ gdbus call --system --dest org.maccontrol.Maccontrold1 --object-path /org/maccon
 gdbus call --system --dest org.maccontrol.Maccontrold1 --object-path /org/maccontrol/Maccontrold1 --method org.maccontrol.Maccontrold1.GetPowerProfileStatus >/dev/null
 gdbus call --system --dest org.maccontrol.Maccontrold1 --object-path /org/maccontrol/Maccontrold1 --method org.maccontrol.Maccontrold1.GetPolicyOwnershipStatus >"$tmp/policy-status"
 grep -q "known-systemd-units-only" "$tmp/policy-status" || { cat "$tmp/policy-status" >&2; exit 1; }
+if [ -n "$macctl" ]; then
+    "$macctl" --json status >"$tmp/macctl-status.json"
+    python3 - "$tmp/macctl-status.json" <<'PY'
+import json
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as stream:
+    result = json.load(stream)
+assert result["schema-version"] == 1
+assert result["results"]["GetVersion"] == ["0.1.0", "1"], result["results"]["GetVersion"]
+assert "GetPlatform" in result["results"]
+assert "GetPolicyOwnershipStatus" in result["results"]
+assert result["results"]["GetPolicyOwnershipStatus"]["provider-state"] in ("fresh", "unavailable", "stale")
+PY
+fi
 kill "$bus_pid"
 wait "$bus_pid" 2>/dev/null || true
 bus_pid=
@@ -86,4 +106,4 @@ wait_for_api
 kill -TERM "$daemon_pid"
 wait "$daemon_pid"
 daemon_pid=
-echo "disposable system bus, shipped D-Bus policy parsing, API registration, bus reconnect and shutdown passed"
+echo "disposable system bus, shipped D-Bus policy parsing, API registration, read-only macctl JSON, bus reconnect and shutdown passed"

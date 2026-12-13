@@ -18,6 +18,9 @@ executable('maccontrold', 'src/main.c', install: true,
   include_directories: inc, link_with: service_lib,
   dependencies: [glib_dep, gio_dep, gio_unix_dep])
 
+executable('macctl', 'src/macctl.c', install: false,
+  include_directories: inc, dependencies: [glib_dep, gio_dep])
+
 test_service = executable('test-maccontrold-service',
   'tests/test_service.c', include_directories: inc, link_with: service_lib,
   dependencies: [glib_dep, gio_dep],
