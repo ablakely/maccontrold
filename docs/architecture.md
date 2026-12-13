@@ -58,7 +58,7 @@ Future typed mutations, not implemented or promised: SetPowerProfile(s)->s, SetG
 
 ## Display/session architecture
 
-The platform service coordinates capabilities; an unprivileged per-user backend owns Xorg/RandR and toolkit settings using the authenticated user's session. Do not pass DISPLAY/XAUTHORITY into a privileged helper or allow the system daemon to arbitrarily control another user's session. Specify separate versioned session API and caller/session binding before implementation.
+The platform service coordinates capabilities; an unprivileged per-user backend owns Xorg/RandR and toolkit settings using the authenticated user's session. Do not pass DISPLAY/XAUTHORITY into a privileged helper or allow the system daemon to arbitrarily control another user's session. The proposed session service identity, versioned read-only RandR API, bounds, freshness, errors, and qualification sequence are specified in [session-display-api.md](session-display-api.md); that document is a contract, not an implemented daemon.
 
 Display model includes physical and logical monitor identity, connector/provider association, EDID where available, current/available modes, refresh, geometry, rotation, primary status and scaling capability. Logical MacConnect outputs are distinct from physical DRM connectors. Coordinate workspace placement with i3 IPC and MacOverview without taking over their policy.
 

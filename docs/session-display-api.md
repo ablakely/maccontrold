@@ -1,0 +1,61 @@
+# MacControl session display API (proposal)
+
+Status: architecture contract only. No session daemon, XRandR query implementation, display mutation, i3 integration, or host deployment is claimed here.
+
+## Ownership and trust boundary
+
+Display enumeration and settings belong to the logged-in graphical session. They must not be added to the privileged/system `org.maccontrol.Maccontrold1` object. A future `maccontrold-session` process runs as the desktop user, opens only that session's X display, and exposes a separate user-bus API. It does not accept or forward `DISPLAY`, `XAUTHORITY`, paths, or shell commands from D-Bus clients.
+
+One process instance is scoped to one graphical logind session. Its well-known bus name uses a bounded, reversible encoding of the session ID (prefix `S_`, followed by the session ID's lowercase hexadecimal bytes), so two graphical sessions for one UID cannot claim the same name. The daemon verifies that its session ID belongs to its UID and is a graphical session before opening X11. It never exports session credentials or the X authority path. On session stop, display loss, or bus loss it drops its X connection and cached topology. A replacement session starts a fresh instance and cache.
+
+Initial access is read-only. Ordinary clients use their per-user session bus and need no root or Polkit. The D-Bus peer UID is checked against the daemon UID; the target session is the instance encoded by the service name. Do not treat possession of a user-bus name as authorization for mutations. Any future setting operation needs a separately reviewed per-session authorization and rollback design.
+
+## API major 1
+
+For session ID `c2`, for example:
+
+```text
+Bus name:    org.maccontrol.Maccontrold.Session.S_6332
+Object path: /org/maccontrol/Maccontrold/Session
+Interface:   org.maccontrol.Maccontrold.Session1
+```
+
+The bus-name encoding is stable for a session ID and bounded to 128 hexadecimal characters. Session IDs remain local routing identifiers and are not included in the topology response.
+
+Methods:
+
+```text
+GetVersion()          -> (ss)       # daemon version, API major
+GetCapabilities()     -> (as)       # session.display-xrandr-read, etc.
+GetDisplayTopology()  -> (a{sv})    # cached topology and provider health
+```
+
+`GetDisplayTopology` contains separate `monitors`, `outputs`, and `providers` arrays, each `a(sa{sv})`, plus screen geometry and the negotiated RandR version. Keeping RandR monitor objects separate from output connectors preserves clone relationships and virtual monitor objects. Entries include a source-local ID, current geometry, active state, primary state where provided, rotation/reflection, current mode and rate, and bounded available modes. Connector/provider association is reported only when the server exposes it. Missing EDID or provider data is omitted; raw EDID and serial numbers are not returned. An `output:<RandR-name>` identifier is session-scoped and is not promised to survive reconnect or hardware replacement.
+
+The topology dictionary also contains `provider-state` (`fresh`, `stale`, or `unavailable`) and monotonic `snapshot-age-usec`. If the X server or RandR extension is absent, the method returns a stable provider-unavailable error; it must not fabricate an empty topology that appears to mean no displays exist. RandR 1.5 monitor objects are used when available. Older servers report output/CRTC relationships without pretending they provide equivalent monitor-object semantics. Unknown fields are ignored by clients; new fields and capability IDs are additive within major 1.
+
+## Bounds and lifecycle
+
+- At most 16 RandR monitors, 64 outputs, 16 providers, and 128 modes per output are returned. Over-limit results fail explicitly instead of truncating silently.
+- Names, IDs, model strings, and connector labels are at most 128 UTF-8 bytes each; malformed or overlong server values are omitted with provider diagnostics.
+- Initial XRandR queries are bounded to two seconds and cached for up to one second. RandR change events invalidate the cache and schedule one coalesced refresh; event handling does not synchronously rescan for every event.
+- Responses remain below 1 MiB and no deeper than 16 nested D-Bus containers. The daemon rejects malformed provider values and reports source error/age without returning stale data as fresh.
+- Disconnect or display-server shutdown marks the provider unavailable. Reconnection revalidates the X display and queries a new snapshot. Never reopen another session's display using credentials copied from a client.
+
+No write methods are part of this contract. A later display-apply API needs typed output/mode identities, capability validation, complete preflight, explicit confirmation, a timer-based rollback independent of the caller, and recovery after client exit, X server loss, partial apply, or session termination. It must not silently edit Xorg, i3, Xresources, GTK, or Qt configuration.
+
+## i3 and MacOverview boundary
+
+MacOverview owns workspace navigation and window layout. The session display provider does not issue i3 commands. If a future UI needs workspace/output association, MacOverview obtains it from its own i3 IPC connection and presents that data as a separate provider. i3's IPC `GET_OUTPUTS` and `GET_WORKSPACES` replies are snapshots; subscriptions are a distinct event stream and should use a separate connection from synchronous queries. A workspace can be visible on an output independently of the user's focused workspace. Do not map these logical workspace records into physical monitor records.
+
+This division allows MacApplet to show display topology without depending on i3 or MacOverview and lets MacOverview keep its optional i3 integration. XRandR RandR 1.5 monitor objects, outputs/CRTCs, and GPU providers describe different layers and must remain separately labeled.
+
+## Qualification plan
+
+1. Add synthetic topology parsers for monitors, outputs, clones, providers, geometry, modes, rotation, and missing EDID; cover duplicate/overlong IDs, malformed rates, integer overflow, and all count bounds.
+2. Use Xvfb with a disposable X server to test RandR extension/version fallback, topology changes, disconnect/reconnect, coalesced refresh, API bounds, and no display mutation.
+3. Test two synthetic session IDs for independent bus-name ownership, reject UID/session mismatch, and verify shutdown removes only that instance.
+4. Exercise i3 IPC as a separate non-privileged MacOverview provider; test workspaces on multiple outputs without changing the display service's topology model.
+5. Only after synthetic qualification, prepare a separately authorized live read-only comparison against the owner's current XRandR/i3 state. Do not change arrangement, scaling, transforms, modes, or Radeon power state during discovery.
+
+The XRandR 1.5 `GetMonitors` API is exposed by libXrandr through `XRRGetMonitors`; its result is not the same data model as connectors/outputs. See the [libXrandr header contract](https://codebrowser.dev/gtk/include/X11/extensions/Xrandr.h.html) and [xrandr(1) RandR 1.5 options](https://manpages.debian.org/bookworm/x11-xserver-utils/xrandr.1.en.html). For i3, the official [IPC specification](https://i3wm.org/docs/ipc.html) documents workspace/output replies and event subscriptions.

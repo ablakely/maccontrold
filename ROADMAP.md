@@ -27,7 +27,7 @@
 - [x] Verify provider absence independently: startup and provider loss do not require macfand, UPower, switcheroo-control, or power-profiles-daemon; stale readings are distinct from fresh capability advertisements.
 
 ## Phase 3 — Display management (early functional priority)
-- [ ] Define user-session backend and authenticated session API.
+- [x] Define a per-graphical-session, unprivileged backend and versioned read-only API with session/UID binding, bounded XRandR snapshots, explicit freshness/errors, and no system-daemon X11 credentials. Contract: `docs/session-display-api.md` (specification only).
 - [ ] Read-only XRandR monitor/output/provider topology and i3 workspaces, including MacConnect logical displays.
 - [ ] Support mixed-DPI discovery and distinguish global toolkit DPI from native per-monitor scaling and resampling.
 - [ ] Investigate the recorded Reverse PRIME scaling/cropping failure without changing owner configuration.
@@ -43,9 +43,9 @@
 - [ ] Qualify actual hardware actions separately with owner-approved recovery plans.
 
 ## Phase 5 — Client integration
-- [ ] Integrate platform queries into the existing macctl prototype in macfand; preserve fan/sensor commands and JSON compatibility before installing a unified binary.
+- [x] Integrate platform queries into the existing macctl prototype in macfand; preserve fan/sensor commands and JSON compatibility before installing a unified binary. Checkpoint `00d11e7` is on the macfand development branch; partial-provider coverage followed at `64e1c08`.
 - [x] Add a build-tree-only unprivileged read-only macctl integration prototype with schema-versioned JSON and a disposable system-bus smoke test. It is deliberately not installed, avoiding a second binary alongside the existing fan client.
-- [ ] Integrate status/info/gpu/power/battery/display/keyboard/diagnostics namespaces incrementally.
+- [x] Integrate status/info/gpu/power/battery/display/keyboard/CPU/diagnostics namespaces incrementally into the macfand-owned client, with per-service availability and per-method errors.
 - [ ] Specify MacApplet pages, independent service health and read-only/unsupported states.
 - [ ] Coordinate MacOverview and MacConnect integration without mandatory dependencies.
 - [ ] Decide future macctl repository and package ownership explicitly.
@@ -215,6 +215,9 @@ Read-only C/GLib/GIO service foundation exists on `codex/read-only-service-found
 - Normal, ASan/UBSan and GCC `-fanalyzer` builds passed. The complete service/parser test suite and all session, reconnect and system-bus smokes passed. DESTDIR staging contains maccontrold and service artifacts only; the prototype client is intentionally not installed.
 - The existing macctl in macfand owns fan/sensor commands and JSON compatibility. This prototype must be merged into that client before the unified executable is packaged; it is kept out of installed files to avoid command collision.
 - No hardware controls or host policy were accessed or modified.
-- Follow-up lifecycle review found teardown drained pending switcheroo, UPower and power-profile calls but omitted the asynchronous systemd policy-diagnostics request. `mc_service_unregister()` now waits for that cancellable callback as well before dropping the service reference. This closes the provider request lifecycle consistently on bus loss and shutdown.
-- Normal Meson tests and GCC `-fanalyzer` tests pass after the change; ASan/UBSan tests pass with the documented GLib/GIO provider-D-Bus skip. A private synthetic systemd manager now holds `ListUnits` open while unregister runs; the service cancels and drains its callback promptly before the delayed remote reply, which is then safely discarded. Private session registration/duplicate-owner/SIGTERM smoke and bus loss/reconnect with 200 concurrent read-only requests pass. No hardware controls or host policy were accessed or modified.
-- Next: test delayed provider cancellation directly, then continue Maccontrold provider freshness/error recovery and adapt macctl's JSON envelope to expose snapshot ages and provider health without disturbing macfand CLI compatibility.
+- Follow-up lifecycle review found teardown drained pending switcheroo, UPower and power-profile calls but omitted the asynchronous systemd policy-diagnostics request. `mc_service_unregister()` now waits for that cancellable callback as well before dropping the service reference. A private synthetic systemd manager holds `ListUnits` open during unregister; cancellation completes before the delayed remote reply, which is safely discarded.
+- Normal Meson tests and GCC `-fanalyzer` tests pass after the change; ASan/UBSan tests pass with the documented GLib/GIO provider-D-Bus skip. Private session registration/duplicate-owner/SIGTERM smoke and bus loss/reconnect with 200 concurrent read-only requests pass. No hardware controls or host policy were accessed or modified.
+- The existing macfand `macctl` now integrates read-only maccontrold methods and preserves independent component status. JSON results retain typed provider freshness fields. Private tests cover D-Bus variants/dictionaries, bounded responses, and partial provider errors.
+- The read-only session-display contract is specified in `docs/session-display-api.md`; no XRandR backend or live display changes are claimed. No host display configuration was read or changed during this specification work.
+- A disposable integration run compiled the existing macfand `macctl` with its test-only session-bus option, started the actual maccontrold binary on a private bus, and validated aggregate status plus CPU method routing. The system daemon returned its own provider/freshness data; macfand was correctly shown unavailable. The test did not invoke fan APIs or mutate hardware.
+- Next: implement and test a synthetic RandR topology parser in an optional session-provider module without adding X11 dependencies to the system daemon build.
