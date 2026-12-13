@@ -13,7 +13,6 @@ struct _McSessionSupervisor {
     guint retry_min_ms;
     guint retry_max_ms;
     guint retry_delay_ms;
-    guint retry_source_id;
     GSource *retry_source;
     GSource *connect_deadline;
     GCancellable *connect_cancellable;
@@ -85,12 +84,9 @@ static void schedule_retry(McSessionSupervisor *supervisor,
     GSource *source = g_timeout_source_new(delay);
     g_source_set_callback(source, retry_timer, supervisor_ref(supervisor),
                           (GDestroyNotify)supervisor_unref);
-    supervisor->retry_source_id = g_source_attach(source,
-                                                   supervisor->context);
-    if (supervisor->retry_source_id == 0U) {
+    if (g_source_attach(source, supervisor->context) == 0U) {
         g_source_destroy(source);
         g_source_unref(source);
-        supervisor->retry_source_id = 0U;
         return;
     }
     supervisor->retry_source = source;
@@ -213,7 +209,6 @@ static gboolean retry_timer(gpointer data)
     McSessionSupervisor *supervisor = data;
     GSource *source = supervisor->retry_source;
     supervisor->retry_source = NULL;
-    supervisor->retry_source_id = 0U;
     if (source) g_source_unref(source);
     begin_connect(supervisor);
     return G_SOURCE_REMOVE;
@@ -285,7 +280,6 @@ void mc_session_supervisor_free(McSessionSupervisor *supervisor)
         g_source_destroy(supervisor->retry_source);
         g_source_unref(supervisor->retry_source);
         supervisor->retry_source = NULL;
-        supervisor->retry_source_id = 0U;
     }
     GDBusConnection *connection = supervisor->connection
         ? g_object_ref(supervisor->connection) : NULL;

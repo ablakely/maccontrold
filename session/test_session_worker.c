@@ -1,5 +1,7 @@
 #include "session_worker.h"
 
+#include <string.h>
+
 typedef struct {
     guint delay_ms;
     GMainLoop *loop;
@@ -8,6 +10,7 @@ typedef struct {
     gboolean result_valid;
     gboolean expect_cancelled;
     gboolean return_invalid;
+    gboolean return_oversized;
 } WorkerProbe;
 
 static GVariant *query_snapshot(GCancellable *cancellable, gpointer data,
@@ -21,8 +24,15 @@ static GVariant *query_snapshot(GCancellable *cancellable, gpointer data,
         return g_variant_ref_sink(g_variant_new_string("not-a-dictionary"));
     GVariantBuilder builder;
     g_variant_builder_init(&builder, G_VARIANT_TYPE("a{sv}"));
-    g_variant_builder_add(&builder, "{sv}", "provider-state",
-                          g_variant_new_string("fresh"));
+    if (probe->return_oversized) {
+        gchar *large = g_malloc0(1024U * 1024U + 2U);
+        memset(large, 'x', 1024U * 1024U + 1U);
+        g_variant_builder_add(&builder, "{sv}", "large-value",
+                              g_variant_new_take_string(large));
+    } else {
+        g_variant_builder_add(&builder, "{sv}", "provider-state",
+                              g_variant_new_string("fresh"));
+    }
     return g_variant_ref_sink(g_variant_builder_end(&builder));
 }
 
@@ -33,7 +43,7 @@ static void query_complete(guint64 generation, GVariant *result,
     g_assert_cmpuint(generation, ==, 42U);
     if (probe->expect_cancelled)
         g_assert_error((GError *)error, G_IO_ERROR, G_IO_ERROR_CANCELLED);
-    else if (probe->return_invalid)
+    else if (probe->return_invalid || probe->return_oversized)
         g_assert_error((GError *)error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA);
     else
         g_assert_no_error((GError *)error);
@@ -128,6 +138,23 @@ static void test_invalid_result_rejected(void)
     g_assert_cmpuint(probe.destroyed, ==, 1U);
 }
 
+static void test_oversized_result_rejected(void)
+{
+    WorkerProbe probe = {.delay_ms = 5U, .return_oversized = TRUE};
+    McSessionWorker *worker = mc_session_worker_new(query_snapshot,
+        query_complete, &probe, probe_destroy);
+    g_assert_nonnull(worker);
+    g_assert_true(mc_session_worker_start(worker, 42U));
+    probe.loop = g_main_loop_new(NULL, FALSE);
+    g_main_loop_run(probe.loop);
+    g_main_loop_unref(probe.loop);
+    probe.loop = NULL;
+    g_assert_cmpuint(probe.completed, ==, 1U);
+    g_assert_false(probe.result_valid);
+    mc_session_worker_free(worker);
+    g_assert_cmpuint(probe.destroyed, ==, 1U);
+}
+
 int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
@@ -139,5 +166,7 @@ int main(int argc, char **argv)
                     test_cancel_reports_cancellation);
     g_test_add_func("/session-worker/invalid-result-rejected",
                     test_invalid_result_rejected);
+    g_test_add_func("/session-worker/oversized-result-rejected",
+                    test_oversized_result_rejected);
     return g_test_run();
 }

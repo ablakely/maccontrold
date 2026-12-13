@@ -76,9 +76,34 @@ cancellation, result validation and safe destruction. No worker is connected to
 live XRandR calls yet; the current query callback is an injection point for
 synthetic providers.
 
+The display pipeline connects invalidation coalescing, the two-second
+single-flight deadline controller, the worker, and the cached D-Bus service.
+It publishes only current bounded snapshots, cancels work at the deadline, and
+rejects results produced against an earlier service connection after bus
+reconnection. Callers must clear or replace the borrowed service pointer before
+destroying its service object. A private-bus fixture switches service
+connections during a delayed query and confirms that only the follow-up result
+reaches the replacement service. It still uses synthetic provider data; no live
+RandR query is wired in.
+
 `GetDisplayTopology` contains separate `monitors`, `outputs`, and `providers` arrays, each `a(sa{sv})`, plus screen geometry and the negotiated RandR version. Keeping RandR monitor objects separate from output connectors preserves clone relationships and virtual monitor objects. Entries include a source-local ID, current geometry, active state, primary state where provided, rotation/reflection, current mode and rate, and bounded available modes. Connector/provider association is reported only when the server exposes it. Missing EDID or provider data is omitted; raw EDID and serial numbers are not returned. An `output:<RandR-name>` identifier is session-scoped and is not promised to survive reconnect or hardware replacement.
 
 The topology dictionary also contains `provider-state` (`fresh`, `stale`, or `unavailable`) and monotonic `snapshot-age-usec`. If the X server or RandR extension is absent, the method returns a stable provider-unavailable error; it must not fabricate an empty topology that appears to mean no displays exist. RandR 1.5 monitor objects are used when available. Older servers report output/CRTC relationships without pretending they provide equivalent monitor-object semantics. Unknown fields are ignored by clients; new fields and capability IDs are additive within major 1.
+
+## Provider process boundary
+
+The existing XRandR snapshot helper is only exercised through a synthetic Xlib
+API fixture. The X.Org Xlib documentation describes its I/O error handler as
+fatal when a server connection fails and states that a returning handler exits
+the client process ([XSetIOErrorHandler reference](https://xorg.freedesktop.org/archive/X11R7.5/doc/man/man3/XSetErrorHandler.3.html)). A
+display server restart must not terminate the long-lived MacControl session
+service, so do not call that Xlib helper in the service process, including from
+a cancellable worker thread. Evaluate the XCB RandR protocol backend, which
+reports connection errors to the caller, or isolate Xlib probing in a disposable
+unprivileged helper process with a bounded response protocol. Keep all display
+reads asynchronous to the D-Bus main context either way. This choice remains
+open until synthetic failure tests and isolated-server qualification are
+available.
 
 ## Bounds and lifecycle
 

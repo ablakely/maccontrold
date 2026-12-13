@@ -75,6 +75,20 @@ test_query_controller = executable('test-maccontrold-session-query-controller',
   link_with: query_controller_lib, dependencies: [glib_dep])
 test('session display query deadlines', test_query_controller, timeout: 10)
 
+session_display_pipeline_lib = static_library(
+  'maccontrold-session-display-pipeline', ['session_display_pipeline.c'],
+  include_directories: include_directories('.'),
+  link_with: [session_service_lib, query_controller_lib, session_worker_lib],
+  dependencies: [glib_dep, gio_dep])
+test_session_display_pipeline = executable(
+  'test-maccontrold-session-display-pipeline',
+  'test_session_display_pipeline.c', include_directories: include_directories('.'),
+  link_with: [session_display_pipeline_lib, session_service_lib,
+              query_controller_lib, session_worker_lib],
+  dependencies: [glib_dep, gio_dep])
+test('session display cache pipeline', test_session_display_pipeline,
+  timeout: 20)
+
 xrandr_dep = dependency('xrandr', required: false)
 if xrandr_dep.found()
   session_xrandr_lib = static_library('maccontrold-session-xrandr',
