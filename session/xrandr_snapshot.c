@@ -1,10 +1,13 @@
 #include "xrandr_snapshot.h"
 
 #include <X11/extensions/Xrandr.h>
+#include <X11/Xresource.h>
+#include <math.h>
 #include <string.h>
 
 #define MC_TOPOLOGY_MAX_TOTAL_MODES \
     (MC_TOPOLOGY_MAX_OUTPUTS * MC_TOPOLOGY_MAX_MODES)
+#define MC_XRESOURCES_MAX_BYTES (1024U * 1024U)
 
 struct _McXrandrSnapshot {
     McTopologyInput topology;
@@ -19,7 +22,45 @@ struct _McXrandrSnapshot {
     gint mode_count;
     guint randr_major;
     guint randr_minor;
+    gboolean global_xft_dpi_available;
+    gdouble global_xft_dpi;
 };
+
+gboolean mc_xrandr_parse_global_xft_dpi(const gchar *resources,
+                                       gsize resources_length,
+                                       gdouble *dpi)
+{
+    if (!resources || !dpi || !resources_length ||
+        resources_length > MC_XRESOURCES_MAX_BYTES ||
+        memchr(resources, '\0', resources_length))
+        return FALSE;
+    gchar *bounded = g_strndup(resources, resources_length);
+    if (!bounded) return FALSE;
+    XrmInitialize();
+    XrmDatabase database = XrmGetStringDatabase(bounded);
+    g_free(bounded);
+    if (!database) return FALSE;
+    XrmValue value = {0};
+    char *type = NULL;
+    gboolean valid = FALSE;
+    if (XrmGetResource(database, "Xft.dpi", "Xft.Dpi", &type, &value) &&
+        value.addr && value.size > 0U && value.size <= 64U) {
+        gchar *text = g_strndup(value.addr, value.size);
+        if (text) {
+            gchar *end = NULL;
+            gdouble parsed = g_ascii_strtod(text, &end);
+            while (end && g_ascii_isspace(*end)) end++;
+            if (end && end != text && *end == '\0' && isfinite(parsed) &&
+                parsed >= 20.0 && parsed <= 1000.0) {
+                *dpi = parsed;
+                valid = TRUE;
+            }
+            g_free(text);
+        }
+    }
+    XrmDestroyDatabase(database);
+    return valid;
+}
 
 static gboolean snapshot_error(GError **error, const gchar *message)
 {
@@ -386,6 +427,17 @@ McXrandrSnapshot *mc_xrandr_snapshot_new(Display *display, Window root,
     snapshot->strings = g_ptr_array_new_with_free_func(g_free);
     snapshot->randr_major = (guint)major;
     snapshot->randr_minor = (guint)minor;
+    const gchar *resources_string = XResourceManagerString(display);
+    if (resources_string) {
+        const gchar *terminator = memchr(resources_string, '\0',
+                                         MC_XRESOURCES_MAX_BYTES + 1U);
+        if (terminator) {
+            gsize resources_length = (gsize)(terminator - resources_string);
+            snapshot->global_xft_dpi_available =
+                mc_xrandr_parse_global_xft_dpi(resources_string,
+                    resources_length, &snapshot->global_xft_dpi);
+        }
+    }
     if (!snapshot->strings || !collect_outputs(snapshot, display, root,
                                                resources, error)) {
         mc_xrandr_snapshot_free(snapshot);
@@ -428,4 +480,13 @@ void mc_xrandr_snapshot_free(McXrandrSnapshot *snapshot)
         g_free(snapshot->monitor_output_names[i]);
     if (snapshot->strings) g_ptr_array_free(snapshot->strings, TRUE);
     g_free(snapshot);
+}
+
+gboolean mc_xrandr_snapshot_get_global_xft_dpi(
+    const McXrandrSnapshot *snapshot, gdouble *dpi)
+{
+    if (!snapshot || !dpi || !snapshot->global_xft_dpi_available)
+        return FALSE;
+    *dpi = snapshot->global_xft_dpi;
+    return TRUE;
 }

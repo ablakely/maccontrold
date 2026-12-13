@@ -64,7 +64,9 @@ state remains visible and cannot be hidden by quiet-mode presentation.
    and only hardware-validated charge thresholds.
 6. **Display and Retina scaling:** monitor/output topology, modes, geometry and
    provider freshness; Xft DPI, per-toolkit scale and cursor settings are
-   presented as distinct user-session mechanisms. RandR-reported physical size
+   presented as distinct user-session mechanisms. The optional `global-xft-dpi`
+   field reports the global X resource value only; it does not establish any
+   application's effective scale. RandR-reported physical size
    and derived DPI are labeled as estimates; never convert them directly into
    a scaling change. Show the active mode dimensions separately from monitor
    geometry so resampling can be investigated without asserting its cause.

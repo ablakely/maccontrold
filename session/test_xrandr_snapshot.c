@@ -10,6 +10,13 @@ static gboolean oversized_resources;
 static gboolean malformed_mode_timing;
 static gboolean dangling_monitor_output;
 static gboolean invalid_transform;
+static const gchar *resource_manager_string = "Xft.dpi: 144.0\n";
+
+char *XResourceManagerString(Display *display)
+{
+    (void)display;
+    return (char *)resource_manager_string;
+}
 
 Bool XRRQueryExtension(Display *display, int *event_base, int *error_base)
 {
@@ -126,6 +133,8 @@ XRRMonitorInfo *XRRGetMonitors(Display *display, Window root,
     monitor->y = 0;
     monitor->width = 1080;
     monitor->height = 1920;
+    monitor->mwidth = 330;
+    monitor->mheight = 206;
     monitor->outputs = g_new(RROutput, 1);
     monitor->outputs[0] = dangling_monitor_output ? 88 : 1;
     return monitor;
@@ -167,12 +176,17 @@ static void test_randr15_snapshot(void)
     g_assert_cmpuint(topology->randr_minor, ==, 5U);
     g_assert_cmpuint(topology->monitor_count, ==, 1U);
     g_assert_cmpstr(topology->monitors[0].name, ==, "Built-in display");
+    g_assert_cmpuint(topology->monitors[0].physical_width_mm, ==, 330U);
+    g_assert_cmpuint(topology->monitors[0].physical_height_mm, ==, 206U);
     g_assert_true(topology->monitors[0].primary);
     g_assert_cmpuint(topology->monitors[0].rotation_degrees, ==, 90U);
     g_assert_true(topology->monitors[0].reflected_x);
     g_assert_false(topology->monitors[0].reflected_y);
     g_assert_cmpstr(topology->outputs[0].current_mode, ==, "1920x1080");
     g_assert_cmpuint(topology->outputs[0].mode_count, ==, 1U);
+    gdouble global_dpi = 0.0;
+    g_assert_true(mc_xrandr_snapshot_get_global_xft_dpi(snapshot, &global_dpi));
+    g_assert_cmpfloat_with_epsilon(global_dpi, 144.0, 0.001);
     mc_xrandr_snapshot_free(snapshot);
 }
 
@@ -235,6 +249,29 @@ static void test_reject_malformed_snapshot_data(void)
     invalid_transform = FALSE;
 }
 
+static void test_parse_global_xft_dpi(void)
+{
+    gdouble dpi = 0.0;
+    const gchar valid[] = "Xft.dpi:\t144.5\n";
+    g_assert_true(mc_xrandr_parse_global_xft_dpi(valid, sizeof(valid) - 1U,
+                                                 &dpi));
+    g_assert_cmpfloat_with_epsilon(dpi, 144.5, 0.001);
+    const gchar missing[] = "Xft.antialias: true\n";
+    g_assert_false(mc_xrandr_parse_global_xft_dpi(missing,
+        sizeof(missing) - 1U, &dpi));
+    const gchar malformed[] = "Xft.dpi: 96dpi\n";
+    g_assert_false(mc_xrandr_parse_global_xft_dpi(malformed,
+        sizeof(malformed) - 1U, &dpi));
+    const gchar nan_value[] = "Xft.dpi: nan\n";
+    g_assert_false(mc_xrandr_parse_global_xft_dpi(nan_value,
+        sizeof(nan_value) - 1U, &dpi));
+    gchar *oversized = g_malloc0(1024U * 1024U + 1U);
+    memset(oversized, ' ', 1024U * 1024U);
+    g_assert_false(mc_xrandr_parse_global_xft_dpi(oversized,
+        1024U * 1024U + 1U, &dpi));
+    g_free(oversized);
+}
+
 int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
@@ -242,5 +279,6 @@ int main(int argc, char **argv)
     g_test_add_func("/xrandr/pre15-crtc-fallback", test_pre_15_crtc_fallback);
     g_test_add_func("/xrandr/unavailable-bounds", test_unavailable_extension_and_oversize);
     g_test_add_func("/xrandr/malformed-data", test_reject_malformed_snapshot_data);
+    g_test_add_func("/xrandr/global-xft-dpi", test_parse_global_xft_dpi);
     return g_test_run();
 }

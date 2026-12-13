@@ -21,7 +21,7 @@
 - A missing, restarted or disconnected service only affects its own portion of a composed status response. macfand cooling cannot depend on maccontrold, a GUI, macctl, system-bus availability or the custom kernel.
 - System hardware policy belongs in a least-privilege system service. X11, i3, GTK and other logged-in-session operations stay within the user's session.
 - Stable machine-readable output includes a client schema version separately from each service API version.
-- Display UI treats RandR physical dimensions and geometry-derived DPI as reported estimates. Xft's global DPI, toolkit scale, compositor behavior and app-level resampling are separate observations; none is inferred from another or automatically modified.
+- Display UI treats RandR physical dimensions and geometry-derived DPI as reported estimates. `global-xft-dpi` is the global X resource value and may be overridden by an application. Toolkit scale, compositor behavior and app-level resampling are separate observations; none is inferred from another or automatically modified.
 
 ## macfand and maccontrold APIs
 

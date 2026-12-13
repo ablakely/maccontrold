@@ -125,7 +125,7 @@ if xrandr_dep.found()
   session_xrandr_lib = static_library('maccontrold-session-xrandr',
     ['xrandr_snapshot.c'],
     include_directories: include_directories('.'),
-    dependencies: [glib_dep, gio_dep, xrandr_dep],
+    dependencies: [glib_dep, gio_dep, xrandr_dep, x11_dep],
     link_with: topology_lib,
     install: false)
   test_xrandr = executable('test-maccontrold-session-xrandr',
