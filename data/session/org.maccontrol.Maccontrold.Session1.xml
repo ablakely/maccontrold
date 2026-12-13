@@ -1,0 +1,14 @@
+<node>
+  <interface name="org.maccontrol.Maccontrold.Session1">
+    <method name="GetVersion">
+      <arg name="daemon_version" type="s" direction="out"/>
+      <arg name="api_major" type="s" direction="out"/>
+    </method>
+    <method name="GetCapabilities">
+      <arg name="capabilities" type="as" direction="out"/>
+    </method>
+    <method name="GetDisplayTopology">
+      <arg name="topology" type="a{sv}" direction="out"/>
+    </method>
+  </interface>
+</node>

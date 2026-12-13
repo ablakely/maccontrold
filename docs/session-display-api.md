@@ -1,6 +1,9 @@
-# MacControl session display API (proposal)
+# MacControl session display API
 
-Status: architecture contract only. No session daemon, XRandR query implementation, display mutation, i3 integration, or host deployment is claimed here.
+Status: API contract plus an isolated, read-only GDBus service module. The
+module has private-bus tests, but there is no session daemon executable,
+logind session validation, XRandR event loop, display mutation, i3 integration,
+or host deployment.
 
 ## Ownership and trust boundary
 
@@ -29,6 +32,31 @@ GetVersion()          -> (ss)       # daemon version, API major
 GetCapabilities()     -> (as)       # session.display-xrandr-read, etc.
 GetDisplayTopology()  -> (a{sv})    # cached topology and provider health
 ```
+
+The current session-service module registers these three read-only methods on
+the supplied user-bus connection. It requests the session-specific well-known
+name without queueing, limits pending credential checks to 64, checks each
+caller asynchronously with the bus's `GetConnectionUnixUser` method before
+replying, and uses
+`org.maccontrol.Error.Unauthorized`, `org.maccontrol.Error.ProviderUnavailable`
+and `org.maccontrol.Error.Internal` for its stable failure classes. The method
+layer is private-bus tested with multiple session IDs, duplicate ownership,
+stale/unavailable cache data, malformed parameters, 96 concurrent plus 200
+sequential read-only requests, connection loss, service recreation and UID
+mismatch at service construction. The module does not reconnect by itself: its future session
+supervisor must discard it on bus loss and instantiate it again on a usable
+user bus. Its constructor is bounded but synchronous (at most one second for
+name acquisition), so it must run during startup outside any latency-sensitive
+display or policy loop.
+
+All service construction, cache publication, request handling and teardown are
+currently expected on one GLib main context. A future worker may publish only
+by marshalling its completed immutable snapshot back to that context. The
+module is per-session and unprivileged; it rejects root execution and requires
+the configured session UID to equal its effective UID. These checks do not
+prove that the process belongs to the named logind session. The future
+executable must independently validate the session ID, UID, active state and
+graphical type using logind before opening a display connection.
 
 `GetDisplayTopology` contains separate `monitors`, `outputs`, and `providers` arrays, each `a(sa{sv})`, plus screen geometry and the negotiated RandR version. Keeping RandR monitor objects separate from output connectors preserves clone relationships and virtual monitor objects. Entries include a source-local ID, current geometry, active state, primary state where provided, rotation/reflection, current mode and rate, and bounded available modes. Connector/provider association is reported only when the server exposes it. Missing EDID or provider data is omitted; raw EDID and serial numbers are not returned. An `output:<RandR-name>` identifier is session-scoped and is not promised to survive reconnect or hardware replacement.
 

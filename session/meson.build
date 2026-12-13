@@ -29,6 +29,19 @@ test_topology_variant = executable('test-maccontrold-session-topology-variant',
 test('session display topology D-Bus serialization', test_topology_variant,
   timeout: 10)
 
+session_service_lib = static_library('maccontrold-session-service',
+  ['session_service.c', 'session_identity.c'],
+  include_directories: include_directories('.'),
+  link_with: topology_variant_lib,
+  dependencies: [glib_dep, gio_dep])
+test_session_service = executable('test-maccontrold-session-service',
+  'test_session_service.c',
+  include_directories: include_directories('.'),
+  link_with: session_service_lib,
+  dependencies: [glib_dep, gio_dep],
+  c_args: ['-DMC_SOURCE_DIR="' + meson.project_source_root() + '"'])
+test('session display D-Bus service', test_session_service, timeout: 20)
+
 refresh_coalescer_lib = static_library('maccontrold-session-refresh-coalescer',
   ['refresh_coalescer.c'], include_directories: include_directories('.'),
   dependencies: [glib_dep])
