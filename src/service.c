@@ -1102,7 +1102,7 @@ void mc_service_unregister(struct mc_service *service)
     service->registration_id = 0U;
     g_cancellable_cancel(service->provider_cancellable);
     while (service->switcheroo_pending || service->upower_pending ||
-           service->power_profile_pending)
+           service->power_profile_pending || service->policy_services_pending)
         g_main_context_iteration(g_main_context_default(), TRUE);
     service_unref(service);
 }

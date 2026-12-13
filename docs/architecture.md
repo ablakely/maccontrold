@@ -42,7 +42,7 @@ Document complete introspection XML, property types and bounds before freezing s
 
 Stable error namespace proposal: `org.maccontrol.Maccontrold1.Error.*`, with Unsupported, InvalidArgument, NotAuthorized, ProviderUnavailable, Conflict, StaleData and Internal. The current read-only methods rely on standard D-Bus UnknownMethod and InvalidArgs errors; the custom error namespace is not implemented until typed mutations/provider failure contracts are introduced.
 
-The daemon connects asynchronously and keeps its main loop alive across bus loss. Reconnection uses capped exponential delays from one to thirty seconds. It drops service registration and ownership on connection close, then re-registers on a new connection. A live duplicate owner remains fatal instead of retrying in a loop.
+The daemon connects asynchronously and keeps its main loop alive across bus loss. Reconnection uses capped exponential delays from one to thirty seconds. It drops service registration and ownership on connection close, then re-registers on a new connection. A live duplicate owner remains fatal instead of retrying in a loop. Service teardown cancels and drains every pending provider request, including systemd policy diagnostics, before releasing its final service reference; callbacks check the closing state and cannot publish into a detached service.
 
 Initial package artifacts run the service as a dedicated unprivileged account with a system-bus name policy and a hardened systemd unit. D-Bus activation points to that unit. Read-only methods are available to local bus clients; no Polkit action is needed until privileged mutations exist. Staging these files does not enable or activate the host service.
 
