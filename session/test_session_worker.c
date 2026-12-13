@@ -65,6 +65,28 @@ static gboolean stop_loop(gpointer data)
     return G_SOURCE_CONTINUE;
 }
 
+static gboolean wait_for_destroy(gpointer data)
+{
+    WorkerProbe *probe = data;
+    if (probe->destroyed > 0U) {
+        if (probe->loop) g_main_loop_quit(probe->loop);
+        return G_SOURCE_CONTINUE;
+    }
+    return G_SOURCE_CONTINUE;
+}
+
+static void drain_worker_cleanup(WorkerProbe *probe)
+{
+    probe->loop = g_main_loop_new(NULL, FALSE);
+    guint poll = g_timeout_add(1U, wait_for_destroy, probe);
+    guint timeout = g_timeout_add(100U, stop_loop, probe->loop);
+    g_main_loop_run(probe->loop);
+    g_source_remove(poll);
+    g_source_remove(timeout);
+    g_main_loop_unref(probe->loop);
+    probe->loop = NULL;
+}
+
 static void test_single_flight_and_result(void)
 {
     WorkerProbe probe = {.delay_ms = 5U};
@@ -82,6 +104,7 @@ static void test_single_flight_and_result(void)
     g_assert_cmpuint(probe.completed, ==, 1U);
     g_assert_true(probe.result_valid);
     mc_session_worker_free(worker);
+    drain_worker_cleanup(&probe);
     g_assert_cmpuint(probe.destroyed, ==, 1U);
 }
 
@@ -118,6 +141,7 @@ static void test_cancel_reports_cancellation(void)
     g_assert_cmpuint(probe.completed, ==, 1U);
     g_assert_false(probe.result_valid);
     mc_session_worker_free(worker);
+    drain_worker_cleanup(&probe);
     g_assert_cmpuint(probe.destroyed, ==, 1U);
 }
 
@@ -135,6 +159,7 @@ static void test_invalid_result_rejected(void)
     g_assert_cmpuint(probe.completed, ==, 1U);
     g_assert_false(probe.result_valid);
     mc_session_worker_free(worker);
+    drain_worker_cleanup(&probe);
     g_assert_cmpuint(probe.destroyed, ==, 1U);
 }
 

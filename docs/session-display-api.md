@@ -133,7 +133,12 @@ topology or changes display state. XCB connection loss removes the event source
 without terminating the service, while a two-second polling fallback remains
 active. The session executable is built with this watcher only when
 `xcb-randr` is available. Synthetic tests cover event-type filtering, but the
-actual event subscription and server-restart behavior still need Xvfb.
+actual event subscription and server-restart behavior still need Xvfb. Watcher
+setup currently runs synchronously before the GLib loop and calls XCB extension
+and version reply helpers that can wait for the server; keep the executable
+build-only until setup is moved to a bounded asynchronous path. The XCB core
+API documents that `xcb_get_extension_data()` can block when the extension
+reply has not arrived ([XCB Core API](https://xcb.freedesktop.org/manual/group__XCB__Core__API.html)).
 
 ## Bounds and lifecycle
 
