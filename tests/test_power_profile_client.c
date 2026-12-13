@@ -2,6 +2,7 @@
 
 #include <gio/gio.h>
 #include <string.h>
+#include <sys/wait.h>
 
 #ifndef MC_MACCTL_PATH
 #error "MC_MACCTL_PATH must name the build-tree macctl executable"
@@ -308,6 +309,41 @@ static void test_macctl_json_command(Fixture *fixture)
     g_free(stderr_text);
 }
 
+static void test_macctl_rejects_unsupported_and_incomplete_requests(
+    Fixture *fixture)
+{
+    gchar **environment = g_new0(gchar *, 2U);
+    environment[0] = g_strdup_printf("DBUS_SYSTEM_BUS_ADDRESS=%s",
+        g_test_dbus_get_bus_address(fixture->bus));
+    gchar *stdout_text = NULL;
+    gchar *stderr_text = NULL;
+    gint wait_status = 0;
+    GError *error = NULL;
+    gchar *unsupported_argv[] = {MC_MACCTL_PATH, "power", "profile",
+                                 "quiet", NULL};
+    g_assert_true(g_spawn_sync(NULL, unsupported_argv, environment,
+        G_SPAWN_DEFAULT, NULL, NULL, &stdout_text, &stderr_text,
+        &wait_status, &error));
+    g_assert_no_error(error);
+    g_assert_true(WIFEXITED(wait_status));
+    g_assert_cmpint(WEXITSTATUS(wait_status), ==, 1);
+    g_assert_nonnull(strstr(stderr_text, "not advertised"));
+    g_assert_cmpstr(fixture->active, ==, "balanced");
+    g_clear_pointer(&stdout_text, g_free);
+    g_clear_pointer(&stderr_text, g_free);
+
+    gchar *incomplete_argv[] = {MC_MACCTL_PATH, "power", "profile", NULL};
+    g_assert_true(g_spawn_sync(NULL, incomplete_argv, environment,
+        G_SPAWN_DEFAULT, NULL, NULL, &stdout_text, &stderr_text,
+        &wait_status, &error));
+    g_assert_no_error(error);
+    g_assert_true(WIFEXITED(wait_status));
+    g_assert_cmpint(WEXITSTATUS(wait_status), ==, 2);
+    g_clear_pointer(&stdout_text, g_free);
+    g_clear_pointer(&stderr_text, g_free);
+    g_strfreev(environment);
+}
+
 static void test_client_validation_and_readback(Fixture *fixture,
                                                 gconstpointer data)
 {
@@ -318,6 +354,7 @@ static void test_client_validation_and_readback(Fixture *fixture,
     test_readback_mismatch_is_failure(fixture, data);
     test_invalid_name_rejected_before_bus(fixture, data);
     test_macctl_json_command(fixture);
+    test_macctl_rejects_unsupported_and_incomplete_requests(fixture);
     fixture->ignore_set = FALSE;
     g_free(fixture->active);
     fixture->active = g_strdup("balanced");
