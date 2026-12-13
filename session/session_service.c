@@ -101,7 +101,10 @@ static void return_display_topology(McSessionService *service,
     g_variant_dict_init(&dictionary, service->topology);
     g_variant_dict_insert(&dictionary, "provider-state", "s", "fresh");
     g_variant_dict_insert(&dictionary, "snapshot-age-usec", "t", age);
-    GVariant *status = g_variant_ref_sink(g_variant_dict_end(&dictionary));
+    /* g_variant_dict_end() returns a full reference. Pass that reference into
+     * the @a{sv} tuple below; ref_sink() here would add a second reference if
+     * the returned variant is already non-floating. */
+    GVariant *status = g_variant_dict_end(&dictionary);
     if (g_variant_get_size(status) > MC_TOPOLOGY_MAX_RESPONSE_BYTES) {
         g_variant_unref(status);
         g_dbus_method_invocation_return_dbus_error(invocation,
@@ -263,10 +266,12 @@ McSessionService *mc_session_service_new(GDBusConnection *connection,
         service, NULL, error);
     if (!service->registration_id) {
         GError *release_error = NULL;
-        g_dbus_connection_call_sync(connection, "org.freedesktop.DBus",
+        GVariant *release_reply = g_dbus_connection_call_sync(
+            connection, "org.freedesktop.DBus",
             "/org/freedesktop/DBus", "org.freedesktop.DBus", "ReleaseName",
             g_variant_new("(s)", service->bus_name), G_VARIANT_TYPE("(u)"),
             G_DBUS_CALL_FLAGS_NONE, 1000, NULL, &release_error);
+        g_clear_pointer(&release_reply, g_variant_unref);
         g_clear_error(&release_error);
         service_unref(service);
         return NULL;
@@ -310,10 +315,12 @@ void mc_session_service_free(McSessionService *service)
         return;
     }
     GError *error = NULL;
-    g_dbus_connection_call_sync(service->connection, "org.freedesktop.DBus",
+    GVariant *reply = g_dbus_connection_call_sync(service->connection,
+        "org.freedesktop.DBus",
         "/org/freedesktop/DBus", "org.freedesktop.DBus", "ReleaseName",
         g_variant_new("(s)", service->bus_name), G_VARIANT_TYPE("(u)"),
         G_DBUS_CALL_FLAGS_NONE, 1000, NULL, &error);
+    g_clear_pointer(&reply, g_variant_unref);
     g_clear_error(&error);
     service_unref(service);
 }

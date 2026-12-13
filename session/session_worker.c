@@ -61,7 +61,11 @@ static void worker_thread(GTask *task, gpointer source_object,
     }
     if (result) {
         g_clear_error(&error);
-        g_task_return_pointer(task, g_variant_ref_sink(result),
+        /* The query callback transfers its reference to us. Sink only when a
+         * callback returned a floating variant; ref_sink on a non-floating
+         * value would add a reference that the callback no longer owns. */
+        if (g_variant_is_floating(result)) g_variant_ref_sink(result);
+        g_task_return_pointer(task, result,
                               (GDestroyNotify)g_variant_unref);
     } else {
         g_task_return_error(task, error);
