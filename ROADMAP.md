@@ -15,7 +15,8 @@
 - [ ] Build and test without root or running system service.
 
 ## Phase 2 — Graphics and power
-- [ ] Enumerate DRM and switcheroo-control devices without waking suspended GPUs.
+- [x] Enumerate DRM cards from sysfs, checking runtime status before reading PCI identity. Suspended devices are represented with identity unqueried; no render node or GPU telemetry is opened.
+- [ ] Query switcheroo-control devices and cross-check its state without waking suspended GPUs.
 - [ ] Expose supported PRIME launch preferences; distinguish observed GPU state from desired policy.
 - [ ] Read UPower battery/AC status, standard charge threshold capability and CPU/power profile telemetry.
 - [ ] Read backlight and keyboard brightness capabilities.
@@ -62,7 +63,7 @@ Initial read-only C/GLib/GIO service skeleton exists on `codex/read-only-service
 - ASan/UBSan build and test passed; GCC `-fanalyzer` build and test passed.
 - `sh tests/run-session-smoke.sh /tmp/maccontrold-build/maccontrold`: passed using a disposable D-Bus session. It verified name registration, duplicate-owner rejection, version/capability/platform replies, and SIGTERM cleanup.
 - `DESTDIR=/tmp/maccontrold-stage ninja -C /tmp/maccontrold-build install`: passed; staged only `/usr/bin/maccontrold` and the API XML under `/usr/share/dbus-1/interfaces`. No host installation or activation unit was created.
-- One manual private-session service run read CrackBook DMI/CPU-present/OS/kernel/memory identity. This was read-only and did not query any GPU node, temperature, fan, SMC or power-control interface.
+- One initial manual private-session run read CrackBook DMI/CPU-present/OS/kernel/memory identity. Later host-backed smoke runs also performed read-only DRM runtime-status discovery and read PCI identity only for active/unsupported cards. They did not open `/dev/dri`, request GPU telemetry, access fans/SMC, or write hardware controls.
 - Remaining at that checkpoint: license confirmation before importing third-party code; typed provider modules; system-bus disconnect/reconnect; stable custom error namespace; polkit only when typed mutations are introduced; no graphics, battery, display or power mutations are implemented.
 
 ## Follow-up provider checkpoint (2026-12-13)
@@ -100,3 +101,12 @@ Initial read-only C/GLib/GIO service skeleton exists on `codex/read-only-service
 - Added D-Bus activation metadata, a read-only system-bus name policy, a static systemd unit, and a `sysusers.d` account definition. The unit runs without root, capabilities, devices, home access, or writable system paths and restarts only on failure.
 - `DESTDIR=/tmp/maccontrold-stage-system ninja -C /tmp/maccontrold-build install` passed and staged the executable, introspection XML, D-Bus activation/policy files, systemd unit and sysusers fragment under `/usr`. `systemd-analyze verify --recursive-errors=no --root=/tmp/maccontrold-stage-system` and XML parsing passed.
 - These are not installed or enabled on the host. Polkit is not applicable while the API is read-only. Runtime system-bus activation and sandbox behavior remain unqualified and must be tested in a disposable system bus/container before a package is released.
+
+## Read-only DRM inventory
+
+- Added a bounded DRM card sysfs provider. It reads `power/runtime_status` first and reads PCI vendor/device IDs and `boot_vga` only when the runtime state is `active` or `unsupported`.
+- A suspended card is enumerated with `gpu-identity-state=not-read-while-suspended`; an unknown runtime state suppresses identity reads. No `/dev/dri` node, utilization, temperature, SMC, PCI power-state write, or Radeon wake is attempted.
+- `GetGraphicsDevices` serves the cached inventory with per-device monotonic sample age/state. The `graphics.drm-enumeration` capability appears only when a card directory is present.
+- Synthetic fixtures passed for suspended and active devices, including malformed identity sentinels on the suspended fixture, proving those attributes are omitted. Active IDs and boot VGA parse correctly.
+- Normal, ASan/UBSan, and GCC analyzer synthetic fixtures pass. Host-backed read-only status discovery observed DRM runtime state; no display provider, switcheroo-control integration, GPU telemetry, power transition, or physical graphics qualification was performed.
+- Remaining: switcheroo-control integration, active-provider/hardware cross-check, and runtime validation of the system-bus sandbox in a disposable system bus/container.

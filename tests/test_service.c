@@ -88,6 +88,16 @@ static void teardown_fixture(struct test_fixture *fixture,
         g_build_filename(fixture->sysfs_root, "devices/system/cpu/present", NULL),
         g_build_filename(fixture->proc_root, "sys/kernel/osrelease", NULL),
         g_build_filename(fixture->proc_root, "meminfo", NULL),
+        g_build_filename(fixture->sysfs_root,
+            "class/drm/card0/device/power/runtime_status", NULL),
+        g_build_filename(fixture->sysfs_root, "class/drm/card0/device/vendor", NULL),
+        g_build_filename(fixture->sysfs_root, "class/drm/card0/device/device", NULL),
+        g_build_filename(fixture->sysfs_root, "class/drm/card0/device/boot_vga", NULL),
+        g_build_filename(fixture->sysfs_root,
+            "class/drm/card1/device/power/runtime_status", NULL),
+        g_build_filename(fixture->sysfs_root, "class/drm/card1/device/vendor", NULL),
+        g_build_filename(fixture->sysfs_root, "class/drm/card1/device/device", NULL),
+        g_build_filename(fixture->sysfs_root, "class/drm/card1/device/boot_vga", NULL),
         g_strdup(fixture->os_release)
     };
     for (guint i = 0; i < G_N_ELEMENTS(paths); i++) {
@@ -273,6 +283,104 @@ static void test_unavailable_providers_are_explicit(
     g_variant_unref(reply);
 }
 
+static void test_graphics_runtime_safety(struct test_fixture *fixture,
+                                         gconstpointer data)
+{
+    (void)data;
+    mc_service_unregister(fixture->service);
+    fixture->service = NULL;
+    write_fixture_file(fixture->sysfs_root,
+        "class/drm/card0/device/power/runtime_status", "suspended\n");
+    write_fixture_file(fixture->sysfs_root,
+        "class/drm/card0/device/vendor", "malformed-on-purpose\n");
+    write_fixture_file(fixture->sysfs_root,
+        "class/drm/card0/device/device", "also-malformed\n");
+    write_fixture_file(fixture->sysfs_root,
+        "class/drm/card0/device/boot_vga", "1\n");
+    write_fixture_file(fixture->sysfs_root,
+        "class/drm/card1/device/power/runtime_status", "active\n");
+    write_fixture_file(fixture->sysfs_root,
+        "class/drm/card1/device/vendor", "0x8086\n");
+    write_fixture_file(fixture->sysfs_root,
+        "class/drm/card1/device/device", "0x1234\n");
+    write_fixture_file(fixture->sysfs_root,
+        "class/drm/card1/device/boot_vga", "1\n");
+
+    GError *error = NULL;
+    fixture->service = mc_service_register(fixture->connection,
+        &fixture->roots, &error);
+    g_assert_no_error(error);
+    g_assert_nonnull(fixture->service);
+    GVariant *reply = call_method(fixture, "GetGraphicsDevices",
+                                  g_variant_new("()"), &error);
+    g_assert_no_error(error);
+    g_assert_nonnull(reply);
+    GVariant *devices = g_variant_get_child_value(reply, 0);
+    g_assert_cmpuint(g_variant_n_children(devices), ==, 2U);
+    gboolean saw_suspended = FALSE;
+    gboolean saw_active = FALSE;
+    GVariantIter iter;
+    const gchar *id = NULL;
+    GVariant *properties = NULL;
+    g_variant_iter_init(&iter, devices);
+    while (g_variant_iter_next(&iter, "(&s@a{sv})", &id, &properties)) {
+        const gchar *runtime = NULL;
+        const gchar *identity_state = NULL;
+        const gchar *snapshot_state = NULL;
+        guint64 age = G_MAXUINT64;
+        g_assert_true(g_variant_lookup(properties, "runtime-state", "&s",
+                                       &runtime));
+        g_assert_true(g_variant_lookup(properties, "gpu-identity-state", "&s",
+                                       &identity_state));
+        g_assert_true(g_variant_lookup(properties, "snapshot-state", "&s",
+                                       &snapshot_state));
+        g_assert_true(g_variant_lookup(properties, "snapshot-age-usec", "t",
+                                       &age));
+        g_assert_cmpstr(snapshot_state, ==, "fresh");
+        g_assert_cmpuint(age, <, 15U * G_USEC_PER_SEC);
+        if (g_strcmp0(id, "drm:card0") == 0) {
+            saw_suspended = TRUE;
+            g_assert_cmpstr(runtime, ==, "suspended");
+            g_assert_cmpstr(identity_state, ==, "not-read-while-suspended");
+            g_assert_null(g_variant_lookup_value(properties, "pci-vendor-id", NULL));
+            g_assert_null(g_variant_lookup_value(properties, "pci-device-id", NULL));
+        } else if (g_strcmp0(id, "drm:card1") == 0) {
+            saw_active = TRUE;
+            g_assert_cmpstr(runtime, ==, "active");
+            g_assert_cmpstr(identity_state, ==, "available");
+            guint16 vendor = 0U, device = 0U;
+            gboolean boot_vga = FALSE;
+            g_assert_true(g_variant_lookup(properties, "pci-vendor-id", "q",
+                                           &vendor));
+            g_assert_true(g_variant_lookup(properties, "pci-device-id", "q",
+                                           &device));
+            g_assert_cmpuint(vendor, ==, 0x8086U);
+            g_assert_cmpuint(device, ==, 0x1234U);
+            g_assert_true(g_variant_lookup(properties, "boot-vga", "b",
+                                           &boot_vga));
+            g_assert_true(boot_vga);
+        }
+        g_variant_unref(properties);
+    }
+    g_assert_true(saw_suspended);
+    g_assert_true(saw_active);
+    g_variant_unref(devices);
+    g_variant_unref(reply);
+
+    reply = call_method(fixture, "GetCapabilities", g_variant_new("()"),
+                        &error);
+    g_assert_no_error(error);
+    GVariant *capabilities = g_variant_get_child_value(reply, 0);
+    gboolean graphics_capability = FALSE;
+    g_variant_iter_init(&iter, capabilities);
+    while (g_variant_iter_next(&iter, "&s", &id))
+        if (g_strcmp0(id, "graphics.drm-enumeration") == 0)
+            graphics_capability = TRUE;
+    g_assert_true(graphics_capability);
+    g_variant_unref(capabilities);
+    g_variant_unref(reply);
+}
+
 static void test_malformed_and_unsupported_calls(
     struct test_fixture *fixture, gconstpointer data)
 {
@@ -441,6 +549,8 @@ int main(int argc, char **argv)
     g_test_add("/dbus/unavailable-providers", struct test_fixture, NULL,
         setup_fixture, test_unavailable_providers_are_explicit,
         teardown_fixture);
+    g_test_add("/dbus/graphics-runtime-safe", struct test_fixture, NULL,
+        setup_fixture, test_graphics_runtime_safety, teardown_fixture);
     g_test_add("/dbus/malformed-unsupported", struct test_fixture, NULL,
         setup_fixture, test_malformed_and_unsupported_calls, teardown_fixture);
     g_test_add("/dbus/duplicate-object", struct test_fixture, NULL,

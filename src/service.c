@@ -1,5 +1,7 @@
 #include "maccontrold.h"
 
+#include <string.h>
+
 struct mc_service {
     GDBusConnection *connection;
     GDBusNodeInfo *introspection;
@@ -11,6 +13,10 @@ struct mc_service {
     guint refresh_source;
     struct mc_observation *platform_snapshot;
     gchar **capabilities;
+    guint8 *graphics_snapshot_data;
+    gsize graphics_snapshot_length;
+    gint64 graphics_observed_monotonic_us;
+    gint64 snapshot_max_age_us;
 };
 
 static const gchar introspection_xml[] =
@@ -53,8 +59,19 @@ static void refresh_platform_snapshot(struct mc_service *service)
 {
     GVariant *properties = mc_platform_properties(&service->roots);
     GVariant *capability_variant = mc_platform_capabilities(&service->roots);
+    GVariant *graphics_variant = g_variant_ref_sink(
+        mc_graphics_devices(&service->roots));
+    gboolean graphics_present = g_variant_n_children(graphics_variant) > 0U;
+    gsize graphics_length = g_variant_get_size(graphics_variant);
+    guint8 *graphics_data = g_try_malloc(MAX(graphics_length, 1U));
+    if (graphics_data && graphics_length)
+        memcpy(graphics_data, g_variant_get_data(graphics_variant),
+               graphics_length);
+    g_variant_unref(graphics_variant);
+    graphics_present = graphics_present && graphics_data != NULL;
     gsize capability_count = g_variant_n_children(capability_variant);
-    gchar **capabilities = g_try_new0(gchar *, capability_count + 1U);
+    gchar **capabilities = g_try_new0(gchar *, capability_count +
+                                      (graphics_present ? 2U : 1U));
     if (capabilities) {
         for (gsize i = 0; i < capability_count; i++) {
             GVariant *child = g_variant_get_child_value(capability_variant, i);
@@ -66,6 +83,14 @@ static void refresh_platform_snapshot(struct mc_service *service)
                 break;
             }
         }
+        if (capabilities && graphics_present)
+            capabilities[capability_count] = g_strdup(
+                "graphics.drm-enumeration");
+        if (capabilities && graphics_present &&
+            !capabilities[capability_count]) {
+            g_strfreev(capabilities);
+            capabilities = NULL;
+        }
     }
     g_variant_unref(capability_variant);
     gint64 observed = g_get_monotonic_time();
@@ -74,6 +99,12 @@ static void refresh_platform_snapshot(struct mc_service *service)
     if (capabilities) {
         g_strfreev(service->capabilities);
         service->capabilities = capabilities;
+    }
+    if (graphics_data) {
+        g_free(service->graphics_snapshot_data);
+        service->graphics_snapshot_data = graphics_data;
+        service->graphics_snapshot_length = graphics_length;
+        service->graphics_observed_monotonic_us = observed;
     }
 }
 
@@ -125,8 +156,44 @@ static void method_call(GDBusConnection *connection, const gchar *sender,
         g_dbus_method_invocation_return_value(invocation,
             g_variant_new("(@a{sv})", properties));
     } else if (g_strcmp0(method_name, "GetGraphicsDevices") == 0) {
+        gsize cached_length = service->graphics_snapshot_length;
+        guint8 *cached_data = g_try_malloc(MAX(cached_length, 1U));
+        if (!cached_data) {
+            g_dbus_method_invocation_return_error_literal(invocation,
+                G_IO_ERROR, G_IO_ERROR_NO_SPACE,
+                "Unable to copy the cached graphics inventory");
+            return;
+        }
+        if (cached_length)
+            memcpy(cached_data, service->graphics_snapshot_data,
+                   cached_length);
+        GVariant *cached = g_variant_ref_sink(g_variant_new_from_data(
+            G_VARIANT_TYPE("a(sa{sv})"), cached_data, cached_length, TRUE,
+            g_free, cached_data));
         GVariantBuilder devices;
         g_variant_builder_init(&devices, G_VARIANT_TYPE("a(sa{sv})"));
+        gint64 now = g_get_monotonic_time();
+        gint64 age = now >= service->graphics_observed_monotonic_us
+            ? now - service->graphics_observed_monotonic_us : 0;
+        const gchar *snapshot_state = age <= service->snapshot_max_age_us
+            ? "fresh" : "stale";
+        GVariantIter iter;
+        const gchar *identifier = NULL;
+        GVariant *old_properties = NULL;
+        g_variant_iter_init(&iter, cached);
+        while (g_variant_iter_next(&iter, "(&s@a{sv})", &identifier,
+                                   &old_properties)) {
+            GVariantDict properties;
+            g_variant_dict_init(&properties, old_properties);
+            g_variant_dict_insert(&properties, "snapshot-state", "s",
+                                  snapshot_state);
+            g_variant_dict_insert(&properties, "snapshot-age-usec", "t",
+                                  (guint64)age);
+            g_variant_builder_add(&devices, "(s@a{sv})", identifier,
+                                  g_variant_dict_end(&properties));
+            g_variant_unref(old_properties);
+        }
+        g_variant_unref(cached);
         g_dbus_method_invocation_return_value(invocation,
             g_variant_new("(@a(sa{sv}))", g_variant_builder_end(&devices)));
     } else if (g_strcmp0(method_name, "GetPowerStatus") == 0) {
@@ -171,6 +238,7 @@ struct mc_service *mc_service_register_with_options(
     service->connection = g_object_ref(connection);
     service->platform_snapshot = mc_observation_new(
         options->platform_snapshot_max_age_us);
+    service->snapshot_max_age_us = options->platform_snapshot_max_age_us;
     if (!service->platform_snapshot) {
         g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_NO_SPACE,
                             "Unable to allocate platform snapshot cache");
@@ -217,6 +285,7 @@ void mc_service_unregister(struct mc_service *service)
                                              service->registration_id);
     if (service->refresh_source) g_source_remove(service->refresh_source);
     g_clear_pointer(&service->platform_snapshot, mc_observation_free);
+    g_free(service->graphics_snapshot_data);
     g_strfreev(service->capabilities);
     g_clear_pointer(&service->introspection, g_dbus_node_info_unref);
     g_clear_object(&service->connection);

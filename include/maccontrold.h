@@ -41,6 +41,7 @@ enum mc_observation_state mc_observation_read(
 
 GVariant *mc_platform_capabilities(const struct mc_platform_roots *roots);
 GVariant *mc_platform_properties(const struct mc_platform_roots *roots);
+GVariant *mc_graphics_devices(const struct mc_platform_roots *roots);
 
 struct mc_service *mc_service_register(GDBusConnection *connection,
     const struct mc_platform_roots *roots, GError **error);
