@@ -4,18 +4,24 @@
 
 static void test_valid_clones_and_modes(void)
 {
+    const gchar *clone_outputs[] = {"DP-1", "DP-2"};
+    const gchar *builtin_output[] = {"eDP-1"};
     const McTopologyMonitor monitors[] = {
-        {"Built-in", 0, 0, 2880, 1800, TRUE, 1},
-        {"Projector", 2880, 0, 1920, 1080, TRUE, 1}
+        {"Built-in", 0, 0, 2880, 1800, TRUE, 1, builtin_output},
+        {"Projector", 2880, 0, 1920, 1080, TRUE, 2, clone_outputs}
     };
-    const McTopologyOutput outputs[] = {{"eDP-1", 1}, {"DP-1", 2}};
+    const McTopologyOutput outputs[] = {
+        {"eDP-1", 1, NULL}, {"DP-1", 2, "GPU0"}, {"DP-2", 2, "GPU0"}
+    };
     const McTopologyMode modes[] = {
         {"2880x1800", 2880, 1800, 297000000, 3000, 1830},
         {"1920x1080", 1920, 1080, 148500000, 2200, 1125},
         {"1280x720", 1280, 720, 74250000, 1650, 750}
     };
+    const McTopologyProvider providers[] = {{"GPU0"}};
     McTopologyInput input = {monitors, G_N_ELEMENTS(monitors), outputs,
-        G_N_ELEMENTS(outputs), modes, G_N_ELEMENTS(modes)};
+        G_N_ELEMENTS(outputs), modes, G_N_ELEMENTS(modes), providers,
+        G_N_ELEMENTS(providers)};
     GError *error = NULL;
     g_assert_true(mc_topology_validate(&input, &error));
     g_assert_no_error(error);
@@ -24,9 +30,11 @@ static void test_valid_clones_and_modes(void)
 
 static void test_missing_edid_does_not_affect_topology(void)
 {
-    const McTopologyMonitor monitor = {"Monitor-0", -1920, 0, 1920, 1080, TRUE, 1};
-    const McTopologyOutput output = {"DP-1", 0};
-    McTopologyInput input = {&monitor, 1, &output, 1, NULL, 0};
+    const gchar *output_name[] = {"DP-1"};
+    const McTopologyMonitor monitor = {"Monitor-0", -1920, 0, 1920, 1080,
+                                       TRUE, 1, output_name};
+    const McTopologyOutput output = {"DP-1", 0, NULL};
+    McTopologyInput input = {&monitor, 1, &output, 1, NULL, 0, NULL, 0};
     GError *error = NULL;
     g_assert_true(mc_topology_validate(&input, &error));
     g_assert_no_error(error);
@@ -43,32 +51,50 @@ static void assert_invalid(const McTopologyInput *input)
 static void test_reject_bad_names_and_counts(void)
 {
     McTopologyMonitor dup_monitors[] = {
-        {"same", 0, 0, 100, 100, TRUE, 1},
-        {"same", 100, 0, 100, 100, TRUE, 1}
+        {"same", 0, 0, 100, 100, TRUE, 1, NULL},
+        {"same", 100, 0, 100, 100, TRUE, 1, NULL}
     };
-    McTopologyInput input = {dup_monitors, 2, NULL, 0, NULL, 0};
+    McTopologyInput input = {dup_monitors, 2, NULL, 0, NULL, 0, NULL, 0};
     assert_invalid(&input);
     gchar long_name[MC_TOPOLOGY_NAME_MAX_BYTES + 2U];
     for (gsize i = 0; i < sizeof(long_name) - 1U; i++) long_name[i] = 'x';
     long_name[sizeof(long_name) - 1U] = '\0';
-    McTopologyOutput output = {long_name, 0};
-    input = (McTopologyInput){NULL, 0, &output, 1, NULL, 0};
+    McTopologyOutput output = {long_name, 0, NULL};
+    input = (McTopologyInput){NULL, 0, &output, 1, NULL, 0, NULL, 0};
     assert_invalid(&input);
     input = (McTopologyInput){NULL, MC_TOPOLOGY_MAX_MONITORS + 1U,
-        NULL, 0, NULL, 0};
+        NULL, 0, NULL, 0, NULL, 0};
     assert_invalid(&input);
 }
 
 static void test_reject_bad_geometry_and_rates(void)
 {
-    McTopologyMonitor monitor = {"overflow", G_MAXINT - 2, 0, 100, 10, TRUE, 1};
-    McTopologyInput input = {&monitor, 1, NULL, 0, NULL, 0};
+    McTopologyMonitor monitor = {"overflow", G_MAXINT - 2, 0, 100, 10,
+                                 TRUE, 1, NULL};
+    McTopologyInput input = {&monitor, 1, NULL, 0, NULL, 0, NULL, 0};
     assert_invalid(&input);
     McTopologyMode bad = {"bad-rate", 100, 100, G_MAXUINT64,
         G_MAXUINT, 1};
-    input = (McTopologyInput){NULL, 0, NULL, 0, &bad, 1};
+    input = (McTopologyInput){NULL, 0, NULL, 0, &bad, 1, NULL, 0};
     assert_invalid(&input);
     bad = (McTopologyMode){"zero", 100, 100, 0, 100, 100};
+    assert_invalid(&input);
+}
+
+static void test_reject_dangling_topology_references(void)
+{
+    const gchar *missing_output[] = {"HDMI-9"};
+    const McTopologyMonitor monitor = {"Display", 0, 0, 800, 600, TRUE,
+                                       1, missing_output};
+    const McTopologyOutput output = {"DP-1", 1, "GPU-missing"};
+    const McTopologyProvider provider = {"GPU0"};
+    McTopologyInput input = {&monitor, 1, &output, 1, NULL, 0,
+                             &provider, 1};
+    assert_invalid(&input);
+    const gchar *known_output[] = {"DP-1"};
+    McTopologyMonitor valid_monitor = {"Display", 0, 0, 800, 600, TRUE,
+                                       1, known_output};
+    input.monitors = &valid_monitor;
     assert_invalid(&input);
 }
 
@@ -79,5 +105,6 @@ int main(int argc, char **argv)
     g_test_add_func("/topology/missing-edid", test_missing_edid_does_not_affect_topology);
     g_test_add_func("/topology/bad-names-counts", test_reject_bad_names_and_counts);
     g_test_add_func("/topology/bad-geometry-rates", test_reject_bad_geometry_and_rates);
+    g_test_add_func("/topology/dangling-references", test_reject_dangling_topology_references);
     return g_test_run();
 }

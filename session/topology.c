@@ -39,10 +39,12 @@ gboolean mc_topology_validate(const McTopologyInput *input, GError **error)
 {
     if (!input || input->monitor_count > MC_TOPOLOGY_MAX_MONITORS ||
         input->output_count > MC_TOPOLOGY_MAX_OUTPUTS ||
+        input->provider_count > MC_TOPOLOGY_MAX_PROVIDERS ||
         input->mode_count > MC_TOPOLOGY_MAX_OUTPUTS * MC_TOPOLOGY_MAX_MODES)
         return fail(error, "Topology exceeds supported object bounds");
     if ((input->monitor_count && !input->monitors) ||
         (input->output_count && !input->outputs) ||
+        (input->provider_count && !input->providers) ||
         (input->mode_count && !input->modes))
         return fail(error, "Topology array is missing");
 
@@ -51,6 +53,7 @@ gboolean mc_topology_validate(const McTopologyInput *input, GError **error)
         const McTopologyMonitor *m = &input->monitors[i];
         if (!valid_name(m->name) || m->width > G_MAXINT || m->height > G_MAXINT ||
             m->output_count > MC_TOPOLOGY_MAX_OUTPUTS ||
+            (m->output_count && !m->output_names) ||
             (m->active && (!m->width || !m->height || !m->output_count)))
             return fail(error, "Monitor has invalid identity or geometry");
         if ((gint64)m->x + m->width > G_MAXINT ||
@@ -59,6 +62,13 @@ gboolean mc_topology_validate(const McTopologyInput *input, GError **error)
             (gint64)m->y + m->height < G_MININT)
             return fail(error, "Monitor geometry overflows signed coordinates");
         monitor_names[i] = m->name;
+        for (gsize j = 0; j < m->output_count; j++) {
+            if (!valid_name(m->output_names[j]))
+                return fail(error, "Monitor has an invalid output reference");
+            for (gsize k = j + 1U; k < m->output_count; k++)
+                if (g_strcmp0(m->output_names[j], m->output_names[k]) == 0)
+                    return fail(error, "Monitor has duplicate output references");
+        }
     }
     if (!unique_names(monitor_names, input->monitor_count))
         return fail(error, "Monitor names are duplicated");
@@ -66,12 +76,42 @@ gboolean mc_topology_validate(const McTopologyInput *input, GError **error)
     const gchar *output_names[MC_TOPOLOGY_MAX_OUTPUTS];
     for (gsize i = 0; i < input->output_count; i++) {
         const McTopologyOutput *o = &input->outputs[i];
-        if (!valid_name(o->name) || o->mode_count > MC_TOPOLOGY_MAX_MODES)
+        if (!valid_name(o->name) || o->mode_count > MC_TOPOLOGY_MAX_MODES ||
+            (o->provider_name && !valid_name(o->provider_name)))
             return fail(error, "Output has invalid identity or mode count");
         output_names[i] = o->name;
+        if (o->provider_name) {
+            gboolean found = FALSE;
+            for (gsize j = 0; j < input->provider_count; j++)
+                if (g_strcmp0(o->provider_name, input->providers[j].name) == 0)
+                    found = TRUE;
+            if (!found)
+                return fail(error, "Output references an unknown provider");
+        }
     }
     if (!unique_names(output_names, input->output_count))
         return fail(error, "Output names are duplicated");
+
+    const gchar *provider_names[MC_TOPOLOGY_MAX_PROVIDERS];
+    for (gsize i = 0; i < input->provider_count; i++) {
+        if (!valid_name(input->providers[i].name))
+            return fail(error, "Provider has an invalid identity");
+        provider_names[i] = input->providers[i].name;
+    }
+    if (!unique_names(provider_names, input->provider_count))
+        return fail(error, "Provider names are duplicated");
+
+    for (gsize i = 0; i < input->monitor_count; i++) {
+        const McTopologyMonitor *m = &input->monitors[i];
+        for (gsize j = 0; j < m->output_count; j++) {
+            gboolean found = FALSE;
+            for (gsize k = 0; k < input->output_count; k++)
+                if (g_strcmp0(m->output_names[j], input->outputs[k].name) == 0)
+                    found = TRUE;
+            if (!found)
+                return fail(error, "Monitor references an unknown output");
+        }
+    }
 
     for (gsize i = 0; i < input->mode_count; i++) {
         const McTopologyMode *m = &input->modes[i];

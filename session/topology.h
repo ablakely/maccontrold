@@ -5,6 +5,7 @@
 
 #define MC_TOPOLOGY_MAX_MONITORS 16U
 #define MC_TOPOLOGY_MAX_OUTPUTS 64U
+#define MC_TOPOLOGY_MAX_PROVIDERS 16U
 #define MC_TOPOLOGY_MAX_MODES 128U
 #define MC_TOPOLOGY_NAME_MAX_BYTES 128U
 
@@ -16,12 +17,18 @@ typedef struct {
     guint height;
     gboolean active;
     guint output_count;
+    const gchar *const *output_names;
 } McTopologyMonitor;
 
 typedef struct {
     const gchar *name;
     guint mode_count;
+    const gchar *provider_name;
 } McTopologyOutput;
+
+typedef struct {
+    const gchar *name;
+} McTopologyProvider;
 
 typedef struct {
     const gchar *name;
@@ -39,6 +46,8 @@ typedef struct {
     gsize output_count;
     const McTopologyMode *modes;
     gsize mode_count;
+    const McTopologyProvider *providers;
+    gsize provider_count;
 } McTopologyInput;
 
 gboolean mc_topology_validate(const McTopologyInput *input, GError **error);
