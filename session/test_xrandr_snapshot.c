@@ -15,6 +15,8 @@ static gboolean zero_rotation;
 static gboolean explicit_zero_rotation;
 static gboolean nonidentity_crtc_transform;
 static const gchar *resource_manager_string = "Xft.dpi: 144.0\n";
+static guint current_resources_calls;
+static guint legacy_resources_calls;
 
 char *XResourceManagerString(Display *display)
 {
@@ -38,9 +40,8 @@ Status XRRQueryVersion(Display *display, int *major, int *minor)
     return True;
 }
 
-XRRScreenResources *XRRGetScreenResourcesCurrent(Display *display, Window root)
+static XRRScreenResources *make_screen_resources(Window root)
 {
-    (void)display;
     g_assert_cmpuint(root, ==, 99U);
     XRRScreenResources *resources = g_new0(XRRScreenResources, 1);
     resources->ncrtc = 1;
@@ -58,6 +59,22 @@ XRRScreenResources *XRRGetScreenResourcesCurrent(Display *display, Window root)
         .name = "1920x1080", .nameLength = 9
     };
     return resources;
+}
+
+XRRScreenResources *XRRGetScreenResourcesCurrent(Display *display, Window root)
+{
+    (void)display;
+    g_assert_true(server_major > 1 || server_minor >= 3);
+    current_resources_calls++;
+    return make_screen_resources(root);
+}
+
+XRRScreenResources *XRRGetScreenResources(Display *display, Window root)
+{
+    (void)display;
+    g_assert_true(server_major == 1 && server_minor < 3);
+    legacy_resources_calls++;
+    return make_screen_resources(root);
 }
 
 void XRRFreeScreenResources(XRRScreenResources *resources)
@@ -264,6 +281,26 @@ static void test_pre_15_crtc_fallback(void)
     mc_xrandr_snapshot_free(snapshot);
 }
 
+static void test_randr12_uses_legacy_screen_resources(void)
+{
+    server_major = 1;
+    server_minor = 2;
+    current_resources_calls = 0U;
+    legacy_resources_calls = 0U;
+    GError *error = NULL;
+    McXrandrSnapshot *snapshot = mc_xrandr_snapshot_new(
+        (Display *)(guintptr)1U, 99U, &error);
+    g_assert_no_error(error);
+    g_assert_nonnull(snapshot);
+    const McTopologyInput *topology = mc_xrandr_snapshot_get_topology(snapshot);
+    g_assert_cmpuint(topology->randr_major, ==, 1U);
+    g_assert_cmpuint(topology->randr_minor, ==, 2U);
+    g_assert_cmpstr(topology->monitors[0].name, ==, "crtc-2");
+    g_assert_cmpuint(current_resources_calls, ==, 0U);
+    g_assert_cmpuint(legacy_resources_calls, ==, 1U);
+    mc_xrandr_snapshot_free(snapshot);
+}
+
 static void test_unrotated_zero_mask(void)
 {
     server_major = 1;
@@ -363,6 +400,7 @@ int main(int argc, char **argv)
     g_test_add_func("/xrandr/randr15-snapshot", test_randr15_snapshot);
     g_test_add_func("/xrandr/nonidentity-transform", test_nonidentity_output_transform_is_reported);
     g_test_add_func("/xrandr/pre15-crtc-fallback", test_pre_15_crtc_fallback);
+    g_test_add_func("/xrandr/randr12-resource-query", test_randr12_uses_legacy_screen_resources);
     g_test_add_func("/xrandr/unrotated-zero-mask", test_unrotated_zero_mask);
     g_test_add_func("/xrandr/unavailable-bounds", test_unavailable_extension_and_oversize);
     g_test_add_func("/xrandr/malformed-data", test_reject_malformed_snapshot_data);

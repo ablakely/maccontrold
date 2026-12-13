@@ -421,7 +421,12 @@ McXrandrSnapshot *mc_xrandr_snapshot_new(Display *display, Window root,
         snapshot_error(error, "RandR returned an invalid negotiated version");
         return NULL;
     }
-    XRRScreenResources *resources = XRRGetScreenResourcesCurrent(display, root);
+    /* GetScreenResourcesCurrent is a RandR 1.3 request. The older full
+     * resource query is required for servers that negotiated only 1.2. */
+    XRRScreenResources *resources = major > 1 ||
+        (major == 1 && minor >= 3)
+        ? XRRGetScreenResourcesCurrent(display, root)
+        : XRRGetScreenResources(display, root);
     if (!resources) {
         snapshot_error(error, "RandR screen resources are unavailable");
         return NULL;
