@@ -105,6 +105,13 @@ test_session_display_pipeline = executable(
 test('session display cache pipeline', test_session_display_pipeline,
   timeout: 20)
 
+test_session_runtime = executable('test-maccontrold-session-runtime',
+  'test_session_runtime.c', include_directories: include_directories('.'),
+  link_with: [session_supervisor_lib, session_display_pipeline_lib],
+  dependencies: [glib_dep, gio_dep])
+test('session supervisor and display pipeline lifecycle', test_session_runtime,
+  timeout: 20)
+
 xrandr_dep = dependency('xrandr', required: false)
 xcb_randr_dep = dependency('xcb-randr', required: false)
 if xcb_randr_dep.found()

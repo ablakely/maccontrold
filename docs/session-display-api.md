@@ -8,12 +8,12 @@ not implemented.
 
 ## Ownership and trust boundary
 
-Display enumeration and settings belong to the logged-in graphical session. They must not be added to the privileged/system `org.maccontrol.Maccontrold1` object. A future `maccontrold-session` process runs as the desktop user, opens only that session's X display, and exposes a separate user-bus API. It does not accept or forward `DISPLAY`, `XAUTHORITY`, paths, or shell commands from D-Bus clients.
+Display enumeration and settings belong to the logged-in graphical session. They must not be added to the privileged/system `org.maccontrol.Maccontrold1` object. The build-only `maccontrold-session` process runs as the desktop user, opens only that session's X display, and exposes a separate user-bus API. It does not accept or forward `DISPLAY`, `XAUTHORITY`, paths, or shell commands from D-Bus clients.
 
 One process instance is scoped to one graphical logind session. Its well-known bus name uses a bounded, reversible encoding of the session ID (prefix `S_`, followed by the session ID's lowercase hexadecimal bytes), so two graphical sessions for one UID cannot claim the same name. The daemon verifies that its session ID belongs to its UID and is a graphical session before opening X11. It never exports session credentials or the X authority path. On session stop, display loss, or bus loss it drops its X connection and cached topology. A replacement session starts a fresh instance and cache.
 
-The build-only session daemon validates the current PID's logind session, UID
-and active state before starting its bus supervisor. It also requires
+The build-only session daemon validates the current PID's logind session, UID,
+active state and session type before starting its bus supervisor. It also requires
 `XDG_SESSION_ID` to match logind's process session and a nonempty `DISPLAY`.
 It accepts `x11` sessions and `tty` sessions where Xorg was started from that
 TTY, which supports the current `startx` style setup. It does not accept
@@ -55,8 +55,8 @@ and `org.maccontrol.Error.Internal` for its stable failure classes. The method
 layer is private-bus tested with multiple session IDs, duplicate ownership,
 stale/unavailable cache data, malformed parameters, 96 concurrent plus 200
 sequential read-only requests, connection loss, service recreation and UID
-mismatch at service construction. The module does not reconnect by itself: its future session
-supervisor must discard it on bus loss and instantiate it again on a usable
+mismatch at service construction. The module does not reconnect by itself; the
+session supervisor discards it on bus loss and instantiates it again on a usable
 user bus. Its constructor is bounded but synchronous (at most one second for
 name acquisition), so it must run during startup outside any latency-sensitive
 display or policy loop.
@@ -66,9 +66,10 @@ currently expected on one GLib main context. A future worker may publish only
 by marshalling its completed immutable snapshot back to that context. The
 module is per-session and unprivileged; it rejects root execution and requires
 the configured session UID to equal its effective UID. These checks do not
-prove that the process belongs to the named logind session. The future
-executable must independently validate the session ID, UID, active state and
-graphical type using logind before opening a display connection.
+prove that the process belongs to the named logind session. The build-only
+executable separately validates the current PID's session ID, UID, active
+state and graphical session type through logind before opening a display
+connection.
 
 The session supervisor now obtains the user-bus address asynchronously,
 connects using a dedicated GDBus connection, and retries with exponential
@@ -76,10 +77,15 @@ backoff bounded by caller-supplied limits (production should use 1,000 to
 30,000 milliseconds). Connection establishment is cancelled after two seconds. It drops
 service ownership on bus loss and registers a fresh service instance after
 reconnection. Private-bus tests cover startup without a bus, bus restart, and
-name re-registration. The supervisor and service modules are wired into the
-build-only session executable; the existing system daemon remains independent
-of this user-session component. The user unit remains a prospective packaging
-artifact.
+name re-registration. A combined private-bus lifecycle test now wires the
+supervisor's online/offline callback to the display pipeline, publishes a
+synthetic snapshot, reads it through `GetDisplayTopology`, drops and restores
+the bus, then verifies service detachment and a fresh snapshot from the
+replacement service. All 18 Meson tests pass in normal, ASan/UBSan, and GCC
+analyzer configurations. This exercises the composition pattern used by the
+build-only executable without launching it or bypassing its logind checks. The
+existing system daemon remains independent of this user-session component.
+The user unit remains a prospective packaging artifact.
 
 A single-flight `GTask` worker primitive now runs provider queries away from
 the GLib main context, rejects non-dictionary and over-one-MiB results, reports

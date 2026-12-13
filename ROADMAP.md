@@ -1,13 +1,21 @@
 # maccontrold roadmap
 
-## Current checkpoint — bounded RandR event delivery
+## Current checkpoint — session supervisor and display pipeline lifecycle
+
+- Added a combined private-bus integration test that wires the existing `McSessionSupervisor` state callback to `McSessionDisplayPipeline`, matching `session_main.c`'s lifecycle: first bus registration invalidates the snapshot, the worker publishes cached topology, and `GetDisplayTopology` returns the fresh generation to an unprivileged same-UID client.
+- The test stops and restarts its private `GTestDBus`, verifies offline notification and service detachment, then checks automatic reconnection, fresh service ownership and a newer topology generation. It exercises production modules without launching the prospective session executable or reading host logind/X11 state.
+- Full Meson build and all 18 tests pass serially in normal, ASan/UBSan (`detect_leaks=0`), and GCC `-fanalyzer -Werror` configurations. The private system-bus service registration/read-only/SIGTERM smoke passes. `run-randr-events-xvfb.sh` and `run-xrandr-probe-xvfb.sh` are not runnable in this environment because `Xvfb` is not installed; prior isolated Xvfb evidence remains recorded below and this limitation is not hardware qualification.
+- No host bus, desktop session, display, graphics or hardware controls were used; D-Bus lifecycle tests use private buses and synthetic topology only.
+- Next: qualify `session_main` startup/teardown as an executable under injectable logind/session and bus fixtures without weakening the production identity gate; then continue bounded display-provider failure and compatibility cases. Keep installation and live-session deployment blocked until their separate review.
+
+## Prior checkpoint — bounded RandR event delivery
 
 - The XCB watcher now requests screen, CRTC, output, output-property and RandR resource-change notifications using a checked subscription request. Errors during subscription are reported before the source is attached.
 - Event dispatch is capped at 64 events per callback. Remainder processing uses idle sources, and the file-descriptor source runs at `G_PRIORITY_DEFAULT_IDLE` so a continuous event stream does not outrank service work. One changed callback is emitted per batch; the caller still needs to debounce refreshes and run probes outside the main context.
 - Private Xvfb generated 200 synthetic output-property changes. The watcher delivered multiple batches, and a 1 ms main-loop timer remained responsive. The event storm test passed normal, ASan/UBSan, and GCC analyzer builds. The full 17-test Meson suite and the XRandR/XSETTINGS probe matrix also pass in all three variants.
 - `maccontrold-session` now routes watcher notifications into the existing display pipeline, keeps the two-second snapshot fallback, and retries watcher construction every two seconds after disconnection. The Xvfb storm drives that pipeline with a synthetic query worker. The session executable remains build-only and uninstalled.
 - The Xvfb harness now stops the first server after event/pipeline qualification, waits for the watcher to mark its XCB connection lost, starts a fresh server, and verifies watcher reconstruction. The loss/reconnect test passes normal, ASan/UBSan, and GCC analyzer configurations.
-- Xvfb does not establish behavior under a live compositor's event volume. Next: qualify the build-only session service's bus/session lifecycle under an isolated user-bus fixture and retain the existing logind identity and physical display boundaries.
+- Xvfb does not establish behavior under a live compositor's event volume. The later lifecycle checkpoint above covers the combined supervisor/pipeline modules but still does not run the session executable or validate logind against a real session.
 
 ## Current checkpoint — global XSETTINGS discovery
 
