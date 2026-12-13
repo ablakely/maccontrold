@@ -1,5 +1,13 @@
 # maccontrold roadmap
 
+## Current checkpoint — provider-owned profile authorization
+
+- Updated build-tree `macctl power profile` to set D-Bus `ALLOW_INTERACTIVE_AUTHORIZATION` on the standard provider `Properties.Set` request, while retaining no-auto-start behavior, the original unprivileged caller, input/advertisement validation, bounded calls and readback verification. maccontrold still does not proxy this action.
+- The private synthetic power-profile fixture inspects the received D-Bus message and asserts the interactive-authorization flag is present on mutation. Focused test passed normally, under ASan/UBSan, and GCC analyzer; the complete normal Meson suite passed 16/16.
+- Build command: `CCACHE_DISABLE=1 meson compile -C /tmp/maccontrold-build`. Full tests: `meson test -C /tmp/maccontrold-build --print-errorlogs`. Focused sanitizer and analyzer tests also passed in `/tmp/maccontrold-asan` and `/tmp/maccontrold-analyzer`. Private-bus tests needed sandbox escalation for temporary sockets.
+- No physical hardware, host power policy, system service, display configuration, or provider authorization agent was accessed. Distribution-specific prompts and Polkit defaults remain unqualified.
+- Next: continue the read-only per-session display backend and isolated X11 qualification; do not duplicate i3 workspace control owned by MacOverview.
+
 ## Phase 0 — Bootstrap
 - [x] Continue in the owner-created independent repository, architecture and development instructions.
 - [ ] Confirm license with owner before importing third-party implementation.

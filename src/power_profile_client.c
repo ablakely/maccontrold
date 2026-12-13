@@ -152,8 +152,10 @@ GVariant *mc_power_profile_set(GDBusConnection *connection,
         provider->path, "org.freedesktop.DBus.Properties", "Set",
         g_variant_new("(ssv)", provider->interface, "ActiveProfile",
                       g_variant_new_string(requested_profile)),
-        G_VARIANT_TYPE("()"), G_DBUS_CALL_FLAGS_NO_AUTO_START, 2000, NULL,
-        error);
+        G_VARIANT_TYPE("()"),
+        G_DBUS_CALL_FLAGS_NO_AUTO_START |
+            G_DBUS_CALL_FLAGS_ALLOW_INTERACTIVE_AUTHORIZATION,
+        2000, NULL, error);
     if (!reply) return NULL;
     g_variant_unref(reply);
 

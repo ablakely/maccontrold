@@ -25,6 +25,7 @@ typedef struct {
     const gchar *provider_path;
     const gchar *provider_interface;
     gboolean ignore_set;
+    gboolean interactive_authorization_requested;
 } Fixture;
 
 static const gchar provider_xml[] =
@@ -77,6 +78,11 @@ static void provider_method_call(GDBusConnection *connection,
         g_dbus_method_invocation_return_value(invocation,
             g_variant_new("(@a{sv})", g_variant_builder_end(&properties)));
     } else if (g_strcmp0(method_name, "Set") == 0) {
+        GDBusMessage *message = g_dbus_method_invocation_get_message(
+            invocation);
+        fixture->interactive_authorization_requested =
+            (g_dbus_message_get_flags(message) &
+             G_DBUS_MESSAGE_FLAGS_ALLOW_INTERACTIVE_AUTHORIZATION) != 0;
         const gchar *interface = NULL, *property = NULL;
         GVariant *boxed = NULL;
         g_variant_get(parameters, "(&s&s@v)", &interface, &property, &boxed);
@@ -250,6 +256,7 @@ static void test_supported_profile_sets_and_reads_back(Fixture *fixture,
     g_assert_cmpstr(g_variant_get_string(observed, NULL), ==, "performance");
     g_assert_cmpstr(fixture->active, ==, "performance");
     g_assert_cmpuint(fixture->set_calls, ==, 1U);
+    g_assert_true(fixture->interactive_authorization_requested);
     g_variant_unref(observed);
 }
 
